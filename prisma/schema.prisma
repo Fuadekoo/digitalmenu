@@ -1,6 +1,5 @@
 generator client {
   provider = "prisma-client-js"
-  // output   = "../app/generated/prisma"
 }
 
 datasource db {
@@ -8,20 +7,32 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ---------------------------------------------------------------------------
+// Conventions
+//   * Order status:        "pending" | "confirmed" | "rejected"   (lib/constants.ts)
+//   * Notification type:   "new_order" | "order_confirmed" | "order_rejected"
+//   * User role:           "admin" | "unauthorized"
+//   * Uploaded photos are stored as file names in /filedata and served by
+//     /api/filedata/:file
+// ---------------------------------------------------------------------------
+
 model user {
-  id                    String         @id @default(cuid())
-  username              String
-  phone                 String         @unique
-  password              String
-  socket                String?
-  role                  String         @default("unauthorized") // user, admin, waiter
-  isActive              Boolean        @default(true)
-  clientPassCode        String?        @unique
-  chatId                String?        @unique
-  createdAt             DateTime       @default(now())
-  updatedAt             DateTime       @updatedAt
+  id             String   @id @default(cuid())
+  username       String
+  phone          String   @unique
+  password       String
+  role           String   @default("unauthorized")
+  isActive       Boolean  @default(true)
+  /// Secret part of every table QR link: /{lang}/{clientPassCode}/{tableId}
+  clientPassCode String?  @unique
+  chatId         String?  @unique
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
   notificationsSent     notification[] @relation("NotificationFromUser")
   notificationsReceived notification[] @relation("NotificationToUser")
+
+  @@index([role])
 }
 
 model productCategory {
@@ -36,9 +47,10 @@ model productCategory {
 model product {
   id          String   @id @default(cuid())
   name        String
-  description String?
+  description String?  @db.Text
   photo       String
   price       Float
+  /// Percentage discount, 0–100
   discount    Float    @default(0)
   quantity    Int
   isAvailable Boolean  @default(true)
@@ -47,8 +59,11 @@ model product {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  category  productCategory @relation(fields: [categoryId], references: [id])
+  category  productCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   orderItem orderItem[]
+
+  @@index([categoryId])
+  @@index([isAvailable, isFeatured])
 }
 
 model waiters {
@@ -61,51 +76,45 @@ model waiters {
 }
 
 model table {
-  id                    String         @id @default(cuid())
-  name                  String
-  tNumber               Int            @unique
-  roomNumber            String?
-  waiterId              String?
-  waiter                waiters?       @relation(fields: [waiterId], references: [id])
-  isOccupied            Boolean        @default(false)
-  createdAt             DateTime       @default(now())
-  updatedAt             DateTime       @updatedAt
+  id         String   @id @default(cuid())
+  name       String
+  tNumber    Int      @unique
+  roomNumber String?
+  waiterId   String?
+  isOccupied Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  waiter                waiters?       @relation(fields: [waiterId], references: [id], onDelete: SetNull)
   order                 order[]
   notificationsSent     notification[] @relation("NotificationFromTable")
   notificationsReceived notification[] @relation("NotificationToTable")
-  TableSocket           TableSocket[]
-}
 
-// --- THIS IS THE FIX ---
-// Create a new model to store active sockets for each table and guest.
-model TableSocket {
-  id        String   @id @default(cuid())
-  tableId   String
-  guestId   String   @unique
-  socketId  String   @unique // Each socket ID can only be in the table once
-  createdAt DateTime @default(now())
-
-  table table @relation(fields: [tableId], references: [id], onDelete: Cascade)
-
-  @@index([tableId])
-  @@index([guestId])
+  @@index([waiterId])
 }
 
 model order {
-  id         String      @id @default(cuid())
-  orderCode  String      @default(cuid())
+  id         String   @id @default(cuid())
+  orderCode  String   @unique @default(cuid())
   tableId    String?
   totalPrice Float
   location   String?
   phone      String?
   clientName String?
+  /// Anonymous device id from the guest_session_id cookie
   guestId    String?
-  status     String      @default("pending")
-  table      table?      @relation(fields: [tableId], references: [id])
-  orderItems orderItem[]
+  status     String   @default("pending")
   createdBy  String
-  createdAt  DateTime    @default(now())
-  updatedAt  DateTime    @updatedAt
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  table      table?      @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  orderItems orderItem[]
+
+  @@index([status, createdAt])
+  @@index([guestId, status])
+  @@index([tableId])
+  @@index([createdAt])
 }
 
 model orderItem {
@@ -113,19 +122,24 @@ model orderItem {
   orderId   String
   productId String
   quantity  Int      @default(1)
+  /// Unit price at the time of ordering (discount already applied)
   price     Float
-  status    String   @default("pending") // pending, completed, cancelled
-  order     order    @relation(fields: [orderId], references: [id])
-  product   product  @relation(fields: [productId], references: [id])
+  status    String   @default("pending")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  order   order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([productId])
 }
 
 model feedBack {
   id         String   @id @default(cuid())
   clientName String
   phone      String?
-  message    String
+  message    String   @db.Text
   rate       Int
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -134,7 +148,7 @@ model feedBack {
 model promotion {
   id          String   @id @default(cuid())
   title       String?
-  description String?
+  description String?  @db.Text
   photo       String
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -143,38 +157,40 @@ model promotion {
 model notification {
   id        String   @id @default(cuid())
   title     String
-  message   String
-  type      String // e.g., order, feedback, promotion
+  message   String   @db.Text
+  type      String
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  // --- Direction of the Notification ---
-  // Who sent the notification? (Can be an admin/user or a customer at a table)
+  // Sender: an admin user or a table. Recipient: an admin user or a table.
   fromUserId  String?
   fromTableId String?
+  toUserId    String?
+  toTableId   String?
 
-  // Who is the notification for?
-  toUserId  String?
-  toTableId String?
+  fromUser  user?  @relation("NotificationFromUser", fields: [fromUserId], references: [id], onDelete: SetNull)
+  fromTable table? @relation("NotificationFromTable", fields: [fromTableId], references: [id], onDelete: SetNull)
+  toUser    user?  @relation("NotificationToUser", fields: [toUserId], references: [id], onDelete: Cascade)
+  toTable   table? @relation("NotificationToTable", fields: [toTableId], references: [id], onDelete: Cascade)
 
-  // --- Prisma Relations ---
-  // These establish the foreign key constraints
-  fromUser  user?  @relation("NotificationFromUser", fields: [fromUserId], references: [id])
-  fromTable table? @relation("NotificationFromTable", fields: [fromTableId], references: [id])
-  toUser    user?  @relation("NotificationToUser", fields: [toUserId], references: [id])
-  toTable   table? @relation("NotificationToTable", fields: [toTableId], references: [id])
+  @@index([toUserId, isRead, createdAt])
+  @@index([toTableId, type, createdAt])
+  @@index([fromUserId])
+  @@index([fromTableId])
 }
 
+/// Web Push subscription. `guestId` is the owner key: a guest cookie id, or
+/// "admin_{userId}" for admins.
 model Subscription {
   id         String   @id @default(uuid())
   guestId    String   @unique
-  type       String   @default("guest") // guest or user
+  type       String   @default("guest")
   endpoint   String   @db.Text
   keysAuth   String
   keysP256dh String
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
-  @@index([guestId])
+  @@index([type])
 }

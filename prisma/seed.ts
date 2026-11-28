@@ -4,7 +4,7 @@ const prisma = new PrismaClient();
 
 async function main() {
   // Admin user
-  const hashedPassword = bcrypt.hashSync("admin123", 10);
+  const hashedPassword = bcrypt.hashSync("admin@1234", 10);
   await prisma.user.create({
     data: {
       username: "System Admin",
