@@ -5,7 +5,7 @@
  * duplicated. Demo orders/feedback/promotions are only added to empty tables.
  */
 import "dotenv/config";
-import bcrypt from "bcryptjs";
+import { hashPassword } from "../lib/password";
 import prisma from "../lib/db";
 
 const ADMIN = {
@@ -16,7 +16,8 @@ const ADMIN = {
 };
 
 async function seedAdmin() {
-  const password = bcrypt.hashSync(ADMIN.password, 10);
+  // Always store a bcrypt hash, never the plain password.
+  const password = await hashPassword(ADMIN.password);
   const existing = await prisma.user.findUnique({ where: { phone: ADMIN.phone } });
 
   // Don't fail if another account already owns the passcode.

@@ -1,7 +1,7 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
-import bcryptjs from "bcryptjs";
 import prisma from "./db";
+import { burnPasswordCheck, hashPassword, needsRehash, verifyPassword } from "./password";
 import { AUTH_COOKIE, tokenFromHeaders, verifyToken, type AuthUser } from "./jwt";
 
 /**
@@ -15,18 +15,24 @@ export async function auth(): Promise<{ user: AuthUser } | null> {
   return user ? { user } : null;
 }
 
-// A precomputed hash so unknown phone numbers take as long as wrong passwords
-// (avoids revealing which phone numbers exist through response timing).
-const DUMMY_HASH = bcryptjs.hashSync("timing-safe-placeholder", 10);
-
 /** Verify credentials. Returns the user or null; never says which part was wrong. */
 export async function verifyCredentials(phone: string, password: string): Promise<AuthUser | null> {
   const user = await prisma.user.findUnique({
     where: { phone },
     select: { id: true, role: true, username: true, password: true, isActive: true },
   });
-  const ok = await bcryptjs.compare(password, user?.password || DUMMY_HASH);
-  if (!user || !ok || !user.isActive) return null;
+  // Unknown phone: still spend the same time as a real check (no timing leak).
+  if (!user) return burnPasswordCheck(password).then(() => null);
+
+  const ok = await verifyPassword(password, user.password);
+  if (!ok || !user.isActive) return null;
+
+  // Transparently upgrade hashes made with an older/weaker bcrypt cost.
+  if (needsRehash(user.password)) {
+    await prisma.user
+      .update({ where: { id: user.id }, data: { password: await hashPassword(password) } })
+      .catch((e) => console.error("[auth] password rehash failed:", e));
+  }
   return { id: user.id, role: user.role, name: user.username };
 }
 

@@ -1,5 +1,6 @@
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { PrismaClient } from "@/prisma/generated/client";
+import { hashPassword, isPasswordHash } from "./password";
 
 /**
  * Prisma 7 connects through a driver adapter. The MariaDB adapter also
@@ -22,9 +23,61 @@ function createAdapter() {
   });
 }
 
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+type UserData = { password?: unknown } & Record<string, unknown>;
 
-const prisma = globalForPrisma.prisma ?? new PrismaClient({ adapter: createAdapter() });
+/** Hash `password` in user write data if it's plain text (supports `{ set: "…" }`). */
+async function hashUserData<T>(data: T): Promise<T> {
+  if (!data || typeof data !== "object") return data;
+  const d = data as UserData;
+  const raw = d.password;
+  const plain =
+    typeof raw === "string"
+      ? raw
+      : raw && typeof raw === "object" && typeof (raw as { set?: unknown }).set === "string"
+        ? (raw as { set: string }).set
+        : undefined;
+  if (plain === undefined || isPasswordHash(plain)) return data;
+  return { ...d, password: await hashPassword(plain) } as T;
+}
+
+function createClient() {
+  // Safety net: no code path can store a plain-text password in `user`.
+  return new PrismaClient({ adapter: createAdapter() }).$extends({
+    name: "hash-user-passwords",
+    query: {
+      user: {
+        async create({ args, query }) {
+          args.data = await hashUserData(args.data);
+          return query(args);
+        },
+        async update({ args, query }) {
+          args.data = await hashUserData(args.data);
+          return query(args);
+        },
+        async upsert({ args, query }) {
+          args.create = await hashUserData(args.create);
+          args.update = await hashUserData(args.update);
+          return query(args);
+        },
+        async updateMany({ args, query }) {
+          args.data = await hashUserData(args.data);
+          return query(args);
+        },
+        async createMany({ args, query }) {
+          args.data = Array.isArray(args.data)
+            ? await Promise.all(args.data.map((d) => hashUserData(d)))
+            : await hashUserData(args.data);
+          return query(args);
+        },
+      },
+    },
+  });
+}
+
+type DbClient = ReturnType<typeof createClient>;
+const globalForPrisma = globalThis as unknown as { prisma?: DbClient };
+
+const prisma = globalForPrisma.prisma ?? createClient();
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 
