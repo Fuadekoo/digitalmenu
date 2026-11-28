@@ -23,31 +23,27 @@ datasource db {
 
 /// The hotel/restaurant profile. This app serves a single organization: one row.
 model organization {
-  id                String   @id @default(cuid())
-  name              String
-  tagline           String?
-  description       String?  @db.Text
-  logo              String?
-  coverPhoto        String?
-  phone             String?
-  email             String?
-  website           String?
-  address           String?
-  city              String?
-  country           String?
+  id             String   @id @default(cuid())
+  name           String
+  tagline        String?
+  description    String?  @db.Text
+  logo           String?
+  coverPhoto     String?
+  phone          String?
+  email          String?
+  website        String?
+  address        String?
+  city           String?
+  country        String?
   /// Free-form, e.g. "Mon–Sun 7:00–23:00"
-  openingHours      String?
-  telegram          String?
-  facebook          String?
-  instagram         String?
-  /// Shown to guests who pay by bank transfer
-  bankName          String?
-  bankAccountName   String?
-  bankAccountNumber String?
+  openingHours   String?
+  telegram       String?
+  facebook       String?
+  instagram      String?
   /// Secret part of every table QR link: /{lang}/{clientPassCode}/{tableId}
-  clientPassCode    String   @unique
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  clientPassCode String   @unique
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 }
 
 // ---------------------------------------------------------------------------
@@ -239,31 +235,56 @@ model orderItem {
 }
 
 model payment {
-  id           String    @id @default(cuid())
-  orderId      String
+  id            String    @id @default(cuid())
+  orderId       String
   /// "cash" | "bank_transfer"
-  method       String
-  amount       Float
+  method        String
+  amount        Float
   /// "pending" | "verified" | "rejected"
-  status       String    @default("pending")
+  status        String    @default("pending")
   /// Photo of the bank-transfer receipt (required for bank_transfer)
-  receiptPhoto String?
+  receiptPhoto  String?
   /// Bank transaction reference, if any
-  reference    String?
-  note         String?   @db.Text
+  reference     String?
+  note          String?   @db.Text
+  /// Account the transfer was sent to (bank_transfer only)
+  bankAccountId String?
   /// Staff member who recorded it; null when uploaded by the guest
-  recordedById String?
-  verifiedById String?
-  verifiedAt   DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  recordedById  String?
+  verifiedById  String?
+  verifiedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
-  order      order @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  recordedBy user? @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
-  verifiedBy user? @relation("PaymentVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
+  order       order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  bankAccount bankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  recordedBy  user?        @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  verifiedBy  user?        @relation("PaymentVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
 
   @@index([orderId])
   @@index([status])
+  @@index([bankAccountId])
+}
+
+/// Accounts guests can pay into by transfer (banks and mobile money).
+model bankAccount {
+  id            String    @id @default(cuid())
+  /// "bank" | "mobile_money"
+  type          String    @default("bank")
+  /// e.g. "Commercial Bank of Ethiopia", "Telebirr"
+  bankName      String
+  accountName   String
+  accountNumber String
+  logo          String?
+  /// Optional extra instructions shown to guests (e.g. "Add your table number as the reason")
+  instructions  String?   @db.Text
+  isActive      Boolean   @default(true)
+  sortOrder     Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  payments      payment[]
+
+  @@index([isActive, sortOrder])
 }
 
 // ---------------------------------------------------------------------------

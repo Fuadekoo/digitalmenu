@@ -41,9 +41,6 @@ async function seedOrganization() {
       city: "Addis Ababa",
       country: "Ethiopia",
       openingHours: "Mon–Sun 7:00–23:00",
-      bankName: "Commercial Bank of Ethiopia",
-      bankAccountName: "Digital Menu Hotel",
-      bankAccountNumber: "1000000000000",
       clientPassCode: "2090",
     },
   });

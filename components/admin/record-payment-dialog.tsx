@@ -1,15 +1,21 @@
 "use client";
 
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Banknote, Landmark, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ImageUpload } from "@/components/image-upload";
+import { AccountLogo } from "@/components/account-logo";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useApiMutation } from "@/hooks/use-api";
 import { api, toFormData } from "@/lib/api-client";
 import { cn, formatPrice, shortCode } from "@/lib/utils";
+import type { BankAccount } from "@/lib/types";
+
+const UNKNOWN = "__unknown__";
 
 export interface PayableOrder {
   id: string;
@@ -34,12 +40,26 @@ function PaymentForm({ order, onDone }: { order: PayableOrder; onDone: () => voi
   const [reference, setReference] = useState("");
   const [amount, setAmount] = useState("");
   const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [bankAccountId, setBankAccountId] = useState<string>(UNKNOWN);
+  const accounts = useQuery({
+    queryKey: ["bank-accounts", "active"],
+    queryFn: () => api.get<BankAccount[]>("/api/admin/bank-accounts", { active: true }),
+    enabled: method === "bank_transfer",
+  });
 
   const save = useApiMutation(
     () =>
       api.post(
         `/api/admin/orders/${order.id}/payments`,
-        toFormData({ method, reference: reference || undefined, amount: amount || undefined }, { receipt })
+        toFormData(
+          {
+            method,
+            reference: reference || undefined,
+            amount: amount || undefined,
+            bankAccountId: method === "bank_transfer" && bankAccountId !== UNKNOWN ? bankAccountId : undefined,
+          },
+          { receipt }
+        )
       ),
     { success: "Payment recorded", invalidate: ["orders", "order", "dashboard"], onSuccess: onDone }
   );
@@ -120,6 +140,27 @@ function PaymentForm({ order, onDone }: { order: PayableOrder; onDone: () => voi
               />
               {receiptError && <FieldError>{receiptError}</FieldError>}
             </Field>
+            {(accounts.data?.length ?? 0) > 0 && (
+              <Field>
+                <FieldLabel>Paid into</FieldLabel>
+                <Select value={bankAccountId} onValueChange={setBankAccountId}>
+                  <SelectTrigger className="h-auto min-h-9 w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={UNKNOWN}>Not sure</SelectItem>
+                    {accounts.data?.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        <span className="flex items-center gap-2">
+                          <AccountLogo account={a} className="size-6 rounded-md" />
+                          {a.bankName} <span className="font-mono text-muted-foreground">{a.accountNumber}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
             <Field>
               <FieldLabel htmlFor="reference">Transaction reference</FieldLabel>
               <Input id="reference" placeholder="Optional" value={reference} onChange={(e) => setReference(e.target.value)} />

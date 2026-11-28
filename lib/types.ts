@@ -94,11 +94,23 @@ export interface Organization {
   telegram: string | null;
   facebook: string | null;
   instagram: string | null;
-  bankName: string | null;
-  bankAccountName: string | null;
-  bankAccountNumber: string | null;
   /** Only present for staff with organization.manage */
   clientPassCode?: string;
+  /** Active payment accounts (public GET /api/organization only) */
+  bankAccounts?: BankAccount[];
+}
+
+export interface BankAccount {
+  id: string;
+  type: "bank" | "mobile_money";
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  logo: string | null;
+  instructions: string | null;
+  isActive?: boolean;
+  sortOrder?: number;
+  _count?: { payments: number };
 }
 
 export interface Table {
@@ -149,6 +161,7 @@ export interface Payment {
   amount: number;
   status: "pending" | "verified" | "rejected";
   receiptPhoto: string | null;
+  bankAccount: { id: string; type: string; bankName: string; accountNumber: string } | null;
   reference: string | null;
   note: string | null;
   createdAt: string;

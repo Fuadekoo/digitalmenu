@@ -58,7 +58,7 @@ middleware.ts          Protects staff pages, issues the anonymous guest cookie
 - **All reads and writes go through the REST API.** Socket.IO is used only to push events to browsers (`order:created` and `order:updated` to staff, `order:updated` to the guest).
 - **Staff** are identified on the socket by their JWT (the `access_token` cookie, or `auth: { token }` in the handshake). **Guests** are identified by the `guest_session_id` cookie set in middleware, which ties their orders, push subscription and live updates to one device.
 - **Prices are computed on the server** from the database, with discounts applied. The client only sends product ids and quantities.
-- **One hotel:** the `organization` table holds the single hotel profile (name, logo, contacts, bank details for transfers, and the table QR passcode).
+- **One hotel:** the `organization` table holds the single hotel profile (name, logo, contacts and the table QR passcode). Guests pay by transfer into any active `bankAccount` (banks and mobile money).
 
 ## Staff, roles and permissions (RBAC)
 
@@ -79,7 +79,8 @@ Everyone who signs in is a row in `user` with exactly one `role`. A role is a se
 
 - **Cash** recorded by staff → verified immediately.
 - **Bank transfer** recorded by staff → a receipt photo is required (take a photo or upload one) → verified immediately.
-- **Bank transfer by a guest** → on *My orders* the guest sees the hotel's bank details and snaps or uploads the receipt → status *Receipt to verify* → staff with `payments.verify` approve or reject it, and the guest is notified.
+- **Payment accounts:** add as many bank or mobile-money accounts as you like on *Hotel profile* (logo, instructions, show/hide, display order). Accounts that already received payments can only be hidden, not deleted, so payment history stays intact.
+- **Bank transfer by a guest** → on *My orders* the guest picks one of the active accounts, transfers the money, and snaps or uploads the receipt → status *Receipt to verify* → staff with `payments.verify` approve or reject it, and the guest is notified.
 - `order.paymentStatus` is `unpaid`, `pending` (a receipt is waiting) or `paid` (verified payments cover the total; partial payments are supported).
 
 ## API reference
@@ -105,7 +106,7 @@ Staff endpoints accept the token either as the cookie (browsers) or as `Authoriz
 | POST | `/api/admin/orders` | [orders.create] `{ tableId, clientName?, phone?, note?, items }`: an order taken by staff |
 | GET | `/api/admin/orders/:id` | Order with items and payments |
 | POST | `/api/admin/orders/:id/confirm` · `/reject` | [orders.manage] Notifies the guest |
-| POST | `/api/admin/orders/:id/payments` | [payments.record] Multipart: `method` (`cash` / `bank_transfer`), `amount?`, `reference?`, `receipt` (image, required for bank transfer) |
+| POST | `/api/admin/orders/:id/payments` | [payments.record] Multipart: `method` (`cash` / `bank_transfer`), `amount?`, `bankAccountId?`, `reference?`, `receipt` (image, required for bank transfer) |
 | POST | `/api/admin/payments/:id/verify` | [payments.verify] `{ approve: boolean }` for a guest's receipt |
 | GET, POST | `/api/admin/categories` · `/products` · `/promotions` | [menu.manage] Multipart with photos; `/:id` for PATCH and DELETE |
 | GET, POST | `/api/admin/tables` | [tables.manage] JSON: `{ name, tNumber, roomNumber?, waiterId? }`; `?options=true` [orders.create] returns tables you may order for |
@@ -117,17 +118,20 @@ Staff endpoints accept the token either as the cookie (browsers) or as `Authoriz
 | PATCH, DELETE | `/api/admin/roles/:id` | [roles.manage] Built-in roles and roles in use can't be deleted |
 | GET | `/api/admin/permissions` | [roles.manage] |
 | GET, PATCH | `/api/admin/organization` | [organization.manage] Multipart profile fields + `logo` / `coverPhoto` |
+| GET, POST | `/api/admin/bank-accounts` | [organization.manage] Multipart: `type` (`bank` / `mobile_money`), `bankName`, `accountName`, `accountNumber`, `instructions?`, `isActive`, `logo?`. `?active=true` [payments.record] lists active accounts |
+| PATCH, DELETE | `/api/admin/bank-accounts/:id` | [organization.manage] Accounts with payments can't be deleted; switch them off instead |
+| POST | `/api/admin/bank-accounts/reorder` | [organization.manage] `{ ids: string[] }` in display order |
 | GET, PATCH | `/api/admin/notifications` | Any staff member. PATCH body: `{ ids: [...] }` or `{ all: true }` |
 
 ### Public / guest
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/organization` | Public hotel profile (no QR passcode) |
+| GET | `/api/organization` | Public hotel profile (no QR passcode) with `bankAccounts` (active payment accounts) |
 | GET | `/api/menu` | Promotions, categories and available products |
 | POST | `/api/orders` | `{ passcode, tableId, items: [{ productId, quantity }] }` |
 | GET | `/api/orders` | Orders placed from this device (guest cookie), with payments |
-| POST | `/api/orders/:id/receipt` | Multipart: `receipt` (image), `reference?`: the guest's bank-transfer receipt |
+| POST | `/api/orders/:id/receipt` | Multipart: `receipt` (image), `bankAccountId` (required when accounts exist), `reference?`: the guest's transfer receipt |
 | POST | `/api/scan` | `{ url }` returns `{ redirectUrl }`. Validates the QR code and blocks moving tables while an order is pending |
 | GET, PATCH | `/api/tables/:tid/notifications` | Header `x-table-passcode` |
 | POST, DELETE | `/api/push/subscribe` | Body: a `PushSubscription` JSON |

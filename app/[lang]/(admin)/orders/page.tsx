@@ -403,7 +403,7 @@ function PaymentRow({
             </Badge>
           </p>
           <p className="text-xs text-muted-foreground">
-            {p.method === "cash" ? "Cash" : "Bank transfer"}
+            {p.method === "cash" ? "Cash" : p.bankAccount ? `${p.bankAccount.bankName} ••${p.bankAccount.accountNumber.slice(-4)}` : "Bank transfer"}
             {p.reference && ` · Ref ${p.reference}`} · {p.recordedBy ? `by ${p.recordedBy.username}` : "uploaded by guest"} ·{" "}
             {formatDistanceToNow(new Date(p.createdAt), { addSuffix: true })}
           </p>

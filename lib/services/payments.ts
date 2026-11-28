@@ -9,6 +9,7 @@ import { formatPrice, shortCode } from "@/lib/utils";
 import type { PaymentInput } from "@/lib/zodSchema";
 import { assertOrderAccess, orderDetailInclude, orderEvent, staffRecipients } from "./orders";
 import { pushToGuest, pushToStaff } from "./push";
+import { resolveTransferAccount } from "./bank-accounts";
 
 /**
  * Payment rules
@@ -63,12 +64,16 @@ export async function recordPayment(staff: Staff, orderId: string, input: Paymen
   const amount = input.amount ?? remaining;
   if (amount <= 0) throw conflict("Nothing left to pay on this order");
   if (amount > remaining + 0.005) throw badRequest(`Amount is more than the remaining ${formatPrice(remaining)}`);
+  // Staff may not always know which account was used, so it's optional for them.
+  const bankAccountId =
+    input.method === "bank_transfer" ? await resolveTransferAccount(input.bankAccountId, false) : null;
 
   const receiptPhoto = receipt ? await saveImage(receipt) : null;
   await prisma.payment.create({
     data: {
       orderId,
       method: input.method,
+      bankAccountId,
       amount,
       reference: input.reference,
       note: input.note,
@@ -88,10 +93,12 @@ export async function recordPayment(staff: Staff, orderId: string, input: Paymen
 export async function submitGuestReceipt(
   guestId: string,
   orderId: string,
-  input: { reference?: string; note?: string },
+  input: { reference?: string; note?: string; bankAccountId?: string },
   receipt?: File
 ) {
   if (!receipt) throw badRequest("Please attach a photo of your bank receipt");
+  // Guests must say which account they paid into (when any are configured).
+  const bankAccountId = await resolveTransferAccount(input.bankAccountId, true);
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { guestId: true, tableId: true, orderCode: true } });
   if (!order) throw notFound("Order not found");
   if (order.guestId !== guestId) throw forbidden("You can only pay for orders placed from this device");
@@ -107,6 +114,7 @@ export async function submitGuestReceipt(
     data: {
       orderId,
       method: "bank_transfer",
+      bankAccountId,
       amount,
       reference: input.reference,
       note: input.note,

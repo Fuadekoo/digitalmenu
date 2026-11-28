@@ -5,7 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
-import { Building2, Landmark, Loader2, MapPin, QrCode, Share2 } from "lucide-react";
+import { Building2, Loader2, MapPin, QrCode, Share2 } from "lucide-react";
+import { BankAccountsCard } from "@/components/admin/bank-accounts-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -28,14 +29,17 @@ export default function OrganizationPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Hotel profile" description="Your hotel's details, shown to guests on the menu and used for payments." />
+      <PageHeader title="Hotel profile" description="Your hotel's details and the accounts guests can pay into." />
       {isLoading || !data ? (
         <div className="space-y-4">
           <Skeleton className="h-64 rounded-xl" />
           <Skeleton className="h-48 rounded-xl" />
         </div>
       ) : (
-        <OrganizationForm org={data} />
+        <>
+          <OrganizationForm org={data} />
+          <BankAccountsCard />
+        </>
       )}
     </div>
   );
@@ -134,17 +138,6 @@ function OrganizationForm({ org }: { org: Organization }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2"><Landmark className="size-4" /> Bank transfer details</CardTitle>
-          <CardDescription>Shown to guests who choose to pay by bank transfer and upload a receipt.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-3">
-          {text("bankName", "Bank", { placeholder: "e.g. Commercial Bank of Ethiopia" })}
-          {text("bankAccountName", "Account name")}
-          {text("bankAccountNumber", "Account number", { inputMode: "numeric" })}
-        </CardContent>
-      </Card>
 
       <Card>
         <CardHeader>

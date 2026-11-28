@@ -113,9 +113,6 @@ export const organizationSchema = z.object({
   telegram: optionalText,
   facebook: optionalText,
   instagram: optionalText,
-  bankName: optionalText,
-  bankAccountName: optionalText,
-  bankAccountNumber: optionalText,
   clientPassCode: z
     .string()
     .trim()
@@ -176,8 +173,31 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const paymentSchema = z.object({
   method: z.enum(PAYMENT_METHODS, { errorMap: () => ({ message: "Choose cash or bank transfer" }) }),
   amount: z.coerce.number().positive("Amount must be greater than 0").optional(),
+  /** Which payment account received the transfer (bank_transfer). */
+  bankAccountId: optionalText,
   reference: optionalText,
   note: optionalText,
+});
+
+// ---------- Payment accounts (banks / mobile money) ----------
+export const BANK_ACCOUNT_TYPES = ["bank", "mobile_money"] as const;
+export const bankAccountSchema = z.object({
+  type: z.enum(BANK_ACCOUNT_TYPES).default("bank"),
+  bankName: z.string().trim().min(1, "Bank or wallet name is required").max(80),
+  accountName: z.string().trim().min(1, "Account holder name is required").max(120),
+  accountNumber: z
+    .string()
+    .trim()
+    .min(3, "Account number is too short")
+    .max(40)
+    .regex(/^[0-9A-Za-z +-]+$/, "Use digits, letters, spaces or dashes only"),
+  instructions: optionalText,
+  isActive: formBoolean.default(true),
+});
+export type BankAccountInput = z.infer<typeof bankAccountSchema>;
+
+export const reorderSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1),
 });
 export type PaymentInput = z.infer<typeof paymentSchema>;
 

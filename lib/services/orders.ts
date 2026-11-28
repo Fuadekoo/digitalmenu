@@ -61,6 +61,7 @@ export const orderDetailInclude = {
       note: true,
       createdAt: true,
       verifiedAt: true,
+      bankAccount: { select: { id: true, type: true, bankName: true, accountNumber: true } },
       recordedBy: { select: { username: true } },
       verifiedBy: { select: { username: true } },
     },
