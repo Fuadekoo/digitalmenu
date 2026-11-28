@@ -10,13 +10,19 @@ import next from "next";
 import { Server } from "socket.io";
 import { tokenFromHeaders, verifyToken } from "./lib/jwt";
 import { setIO } from "./lib/realtime";
+import { validateEnv } from "./lib/env";
 import { ADMIN_ROOM, GUEST_COOKIE, guestRoom, tableRoom } from "./lib/constants";
 
-try {
-  process.loadEnvFile(".env");
-} catch {
-  // .env is optional; variables may come from the environment.
+// Same precedence as Next.js: real environment > .env.local > .env
+// (loadEnvFile never overwrites variables that are already set).
+for (const file of [".env.local", ".env"]) {
+  try {
+    process.loadEnvFile(file);
+  } catch {
+    // optional file
+  }
 }
+validateEnv();
 
 const dev = process.env.NODE_ENV !== "production";
 const hostname = process.env.HOSTNAME || "localhost";
