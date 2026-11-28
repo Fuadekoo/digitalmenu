@@ -31,7 +31,7 @@ npm run dev                   # http://localhost:5000
 | `JWT_SECRET` | Secret for signing login tokens, at least 32 characters (`openssl rand -base64 32`). Falls back to `AUTH_SECRET` |
 | `JWT_EXPIRES_IN` | Token lifetime in seconds (default `604800`, i.e. 7 days) |
 | `DOMAIN_NAME` | Public origin, e.g. `https://scanmenu.website`. Used for table QR links and to validate scanned codes |
-| `HOSTNAME` / `PORT` | Where the custom server listens (default `localhost:5000`) |
+| `SERVER_HOST` / `PORT` | Where the custom server listens (default `localhost:5000`). Use `0.0.0.0` to allow other devices on your network |
 | `NEXT_PUBLIC_SOCKET_URL` | Optional Socket.IO URL. Leave empty to use the same origin |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Web Push keys (`npx web-push generate-vapid-keys`). Push is disabled if they are missing |
 | `VAPID_SUBJECT` | Optional `mailto:` contact for Web Push |

@@ -25,7 +25,9 @@ for (const file of [".env.local", ".env"]) {
 validateEnv();
 
 const dev = process.env.NODE_ENV !== "production";
-const hostname = process.env.HOSTNAME || "localhost";
+// SERVER_HOST, not HOSTNAME: shells (e.g. Git Bash) set HOSTNAME to the
+// computer name, which would silently override the value in .env.
+const hostname = process.env.SERVER_HOST || "localhost";
 const port = Number(process.env.PORT) || 5000;
 
 const app = next({ dev, hostname, port, turbopack: dev });

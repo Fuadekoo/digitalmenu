@@ -25,7 +25,7 @@ const schema = z
       (v) => v === undefined || /^https?:\/\/[^/]+$/.test(v.replace(/\/+$/, "")),
       "must be a URL like https://your-domain.com (protocol, no path)"
     ),
-    HOSTNAME: optionalString,
+    SERVER_HOST: optionalString,
     PORT: optionalString.refine(
       (v) => v === undefined || (/^\d+$/.test(v) && Number(v) > 0 && Number(v) < 65536),
       "must be a valid port number"
