@@ -1,6 +1,6 @@
-import { PrismaClient } from "@prisma/client";
+import "dotenv/config";
 import bcrypt from "bcryptjs";
-const prisma = new PrismaClient();
+import prisma from "../lib/db";
 
 async function main() {
   // Admin user

@@ -1,5 +1,5 @@
 import "server-only";
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "@/lib/generated/prisma/client";
 import prisma from "@/lib/db";
 import { badRequest, conflict, notFound } from "@/lib/api/http";
 import { emitToAdmins, emitToGuest } from "@/lib/realtime";
