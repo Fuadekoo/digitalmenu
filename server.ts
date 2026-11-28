@@ -11,7 +11,7 @@ import { Server } from "socket.io";
 import { tokenFromHeaders, verifyToken } from "./lib/jwt";
 import { setIO } from "./lib/realtime";
 import { validateEnv } from "./lib/env";
-import { ADMIN_ROOM, GUEST_COOKIE, guestRoom, tableRoom } from "./lib/constants";
+import { GUEST_COOKIE, STAFF_ROOM, guestRoom, tableRoom } from "./lib/constants";
 
 // Same precedence as Next.js: real environment > .env.local > .env
 // (loadEnvFile never overwrites variables that are already set).
@@ -40,12 +40,14 @@ function readCookie(header: string | undefined, name: string) {
 }
 
 /**
- * Verify the admin JWT sent with the socket handshake: the httpOnly cookie for
+ * Verify the staff JWT sent with the socket handshake: the httpOnly cookie for
  * browsers, or `auth: { token }` for other clients (e.g. a mobile app).
+ * Any signed-in staff member joins the staff room; the REST API decides what
+ * each person may actually see when their screen refetches.
  */
-async function resolveAdminId(cookieHeader: string | undefined, authToken?: string) {
+async function resolveStaffId(cookieHeader: string | undefined, authToken?: string) {
   const user = await verifyToken(authToken || tokenFromHeaders(null, cookieHeader));
-  return user?.role === "admin" ? user.id : null;
+  return user?.id ?? null;
 }
 
 app
@@ -66,11 +68,8 @@ app
       const cookie = socket.handshake.headers.cookie;
       const { tableId, token } = (socket.handshake.auth ?? {}) as { tableId?: string; token?: string };
 
-      const adminId = await resolveAdminId(cookie, token);
-      if (adminId) {
-        socket.join(ADMIN_ROOM);
-        return;
-      }
+      const staffId = await resolveStaffId(cookie, token);
+      if (staffId) socket.join(STAFF_ROOM);
 
       // Guests are identified by the guest cookie issued in middleware.
       const guestId =

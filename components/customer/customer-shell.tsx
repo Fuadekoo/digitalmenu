@@ -7,7 +7,7 @@ import { Info, Receipt, UtensilsCrossed } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { LiveIndicator } from "@/components/live-indicator";
 import { CustomerNotifications } from "./customer-notifications";
-import { cn } from "@/lib/utils";
+import { cn, fileUrl } from "@/lib/utils";
 
 const links = [
   { href: "home", label: "Menu", icon: UtensilsCrossed },
@@ -19,18 +19,24 @@ export function CustomerHeader({
   base,
   tableName,
   tableNumber,
+  orgName,
+  orgLogo,
 }: {
   base: string;
   tableName: string;
   tableNumber?: number;
+  orgName: string;
+  orgLogo: string | null;
 }) {
   const pathname = usePathname();
   return (
     <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur">
       <div className="mx-auto flex h-14 max-w-5xl items-center gap-3 px-4">
-        <Link href={`${base}/home`} className="flex items-center gap-2">
-          <Image src="/logo.png" alt="" width={32} height={32} className="size-8 rounded-lg object-cover" />
-          <span className="hidden font-semibold sm:inline">Digital Menu</span>
+        <Link href={`${base}/home`} className="flex min-w-0 items-center gap-2">
+          <span className="relative size-8 shrink-0 overflow-hidden rounded-lg">
+            <Image src={orgLogo ? fileUrl(orgLogo) : "/logo.png"} alt="" fill sizes="32px" className="object-cover" />
+          </span>
+          <span className="hidden truncate font-semibold sm:inline">{orgName}</span>
         </Link>
         <Badge variant="secondary" className="gap-1 font-medium">
           {tableName}

@@ -3,21 +3,16 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { api } from "@/lib/api-client";
-
-async function signOut(lang: string) {
-  await api.post("/api/auth/logout").catch(() => undefined);
-  // Full reload clears all cached admin data.
-  window.location.href = `/${lang}/signin`;
-}
 import {
+  Armchair,
+  Building2,
   ChevronsUpDown,
+  KeyRound,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
   Megaphone,
   Receipt,
-  Armchair,
   UtensilsCrossed,
   Users,
 } from "lucide-react";
@@ -44,41 +39,57 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { fileUrl } from "@/lib/utils";
+import type { Permission } from "@/lib/permissions";
+import { useStaff } from "./staff-context";
+import { signOut } from "./sign-out-button";
 
-const NAV = [
+const NAV: { label: string; items: { title: string; url: string; icon: typeof Receipt; permission: Permission }[] }[] = [
   {
     label: "Overview",
     items: [
-      { title: "Dashboard", url: "dashboard", icon: LayoutDashboard },
-      { title: "Orders", url: "orders", icon: Receipt },
+      { title: "Dashboard", url: "dashboard", icon: LayoutDashboard, permission: "dashboard.view" },
+      { title: "Orders", url: "orders", icon: Receipt, permission: "orders.view" },
     ],
   },
   {
     label: "Menu",
     items: [
-      { title: "Categories", url: "category", icon: LayoutGrid },
-      { title: "Products", url: "products", icon: UtensilsCrossed },
-      { title: "Promotions", url: "settings", icon: Megaphone },
+      { title: "Categories", url: "category", icon: LayoutGrid, permission: "menu.manage" },
+      { title: "Products", url: "products", icon: UtensilsCrossed, permission: "menu.manage" },
+      { title: "Promotions", url: "promotions", icon: Megaphone, permission: "menu.manage" },
     ],
   },
   {
     label: "Restaurant",
     items: [
-      { title: "Tables", url: "tables", icon: Armchair },
-      { title: "Waiters", url: "waiters", icon: Users },
+      { title: "Tables", url: "tables", icon: Armchair, permission: "tables.manage" },
+      { title: "Staff", url: "staff", icon: Users, permission: "staff.manage" },
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      { title: "Roles & permissions", url: "roles", icon: KeyRound, permission: "roles.manage" },
+      { title: "Hotel profile", url: "organization", icon: Building2, permission: "organization.manage" },
     ],
   },
 ];
 
-export function AppSidebar({ lang, userName }: { lang: string; userName: string }) {
+export function AppSidebar({ lang, orgName, orgLogo }: { lang: string; orgName: string; orgLogo: string | null }) {
   const pathname = usePathname();
   const { isMobile, setOpenMobile } = useSidebar();
-  const initials = userName
+  const { me, can } = useStaff();
+  const initials = me.name
     .split(" ")
     .map((p) => p[0])
     .join("")
     .slice(0, 2)
     .toUpperCase();
+
+  const groups = NAV.map((g) => ({ ...g, items: g.items.filter((i) => can(i.permission)) })).filter(
+    (g) => g.items.length > 0
+  );
 
   return (
     <Sidebar collapsible="icon">
@@ -86,13 +97,13 @@ export function AppSidebar({ lang, userName }: { lang: string; userName: string 
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
-              <Link href={`/${lang}/dashboard`}>
-                <div className="flex aspect-square size-8 items-center justify-center overflow-hidden rounded-lg bg-primary/10">
-                  <Image src="/logo.png" alt="" width={32} height={32} className="size-8 object-cover" />
+              <Link href={`/${lang}/${groups[0]?.items[0]?.url ?? "orders"}`}>
+                <div className="relative flex aspect-square size-8 items-center justify-center overflow-hidden rounded-lg bg-primary/10">
+                  <Image src={orgLogo ? fileUrl(orgLogo) : "/logo.png"} alt="" fill sizes="32px" className="object-cover" />
                 </div>
                 <div className="grid flex-1 text-left leading-tight">
-                  <span className="truncate font-semibold">Digital Menu</span>
-                  <span className="truncate text-xs text-muted-foreground">Admin console</span>
+                  <span className="truncate font-semibold">{orgName}</span>
+                  <span className="truncate text-xs text-muted-foreground">Staff console</span>
                 </div>
               </Link>
             </SidebarMenuButton>
@@ -101,7 +112,7 @@ export function AppSidebar({ lang, userName }: { lang: string; userName: string 
       </SidebarHeader>
 
       <SidebarContent>
-        {NAV.map((group) => (
+        {groups.map((group) => (
           <SidebarGroup key={group.label}>
             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
             <SidebarGroupContent>
@@ -134,30 +145,25 @@ export function AppSidebar({ lang, userName }: { lang: string; userName: string 
                 <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
                   <Avatar className="size-8 rounded-lg">
                     <AvatarFallback className="rounded-lg bg-primary text-primary-foreground">
-                      {initials || "AD"}
+                      {initials || "ST"}
                     </AvatarFallback>
                   </Avatar>
                   <div className="grid flex-1 text-left text-sm leading-tight">
-                    <span className="truncate font-medium">{userName}</span>
-                    <span className="truncate text-xs text-muted-foreground">Administrator</span>
+                    <span className="truncate font-medium">{me.name}</span>
+                    <span className="truncate text-xs text-muted-foreground">{me.role.label}</span>
                   </div>
                   <ChevronsUpDown className="ml-auto size-4" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
-              <DropdownMenuContent
-                side={isMobile ? "bottom" : "right"}
-                align="end"
-                className="w-56"
-              >
+              <DropdownMenuContent side={isMobile ? "bottom" : "right"} align="end" className="w-56">
                 <DropdownMenuLabel className="font-normal">
-                  <p className="text-sm font-medium">{userName}</p>
-                  <p className="text-xs text-muted-foreground">Signed in as admin</p>
+                  <p className="text-sm font-medium">{me.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {me.role.label} · {me.phone}
+                  </p>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => signOut(lang)}
-                >
+                <DropdownMenuItem variant="destructive" onSelect={() => signOut(lang)}>
                   <LogOut />
                   Sign out
                 </DropdownMenuItem>

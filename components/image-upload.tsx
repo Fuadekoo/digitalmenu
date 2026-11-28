@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Image from "next/image";
-import { ImagePlus, X } from "lucide-react";
+import { Camera, ImagePlus, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { MAX_UPLOAD_BYTES } from "@/lib/constants";
@@ -16,6 +16,8 @@ interface ImageUploadProps {
   invalid?: boolean;
   className?: string;
   aspect?: "square" | "wide";
+  /** Show a "Take photo" button that opens the phone camera (e.g. for receipts). */
+  camera?: boolean;
 }
 
 const ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
@@ -28,9 +30,12 @@ export function ImageUpload({
   invalid,
   className,
   aspect = "square",
+  camera = false,
 }: ImageUploadProps) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const [processing, setProcessing] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -45,8 +50,15 @@ export function ImageUpload({
     return () => URL.revokeObjectURL(url);
   }, [value]);
 
-  const pick = (file?: File) => {
-    if (!file) return;
+  const pick = async (raw?: File) => {
+    if (!raw) return;
+    if (!raw.type.startsWith("image/")) {
+      setError("Please choose an image.");
+      return;
+    }
+    setProcessing(true);
+    // Large photos are downscaled and other formats (e.g. iPhone HEIC) converted to JPEG.
+    const file = await shrinkImage(raw).finally(() => setProcessing(false));
     if (!ACCEPT.split(",").includes(file.type)) {
       setError("Please choose a JPG, PNG, WEBP or GIF image.");
       return;
@@ -72,7 +84,7 @@ export function ImageUpload({
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
-          if (!disabled) pick(e.dataTransfer.files?.[0]);
+          if (!disabled) void pick(e.dataTransfer.files?.[0]);
         }}
         className={cn(
           "group relative flex w-full items-center justify-center overflow-hidden rounded-xl border-2 border-dashed bg-muted/30 transition-colors",
@@ -104,7 +116,7 @@ export function ImageUpload({
             <div className="rounded-full bg-background p-3 shadow-sm">
               <ImagePlus className="size-5 text-primary" />
             </div>
-            <p className="text-sm font-medium">Click to upload or drag & drop</p>
+            <p className="text-sm font-medium">{camera ? "Take a photo or upload" : "Click to upload or drag & drop"}</p>
             <p className="text-xs text-muted-foreground">JPG, PNG, WEBP or GIF · up to 5MB</p>
           </label>
         )}
@@ -116,12 +128,58 @@ export function ImageUpload({
           className="sr-only"
           disabled={disabled}
           onChange={(e) => {
-            pick(e.target.files?.[0]);
+            void pick(e.target.files?.[0]);
             e.target.value = "";
           }}
         />
       </div>
+      {camera && (
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="button" variant="outline" onClick={() => cameraRef.current?.click()} disabled={disabled || processing}>
+            <Camera /> Take photo
+          </Button>
+          <Button type="button" variant="outline" onClick={() => inputRef.current?.click()} disabled={disabled || processing}>
+            <Upload /> Upload file
+          </Button>
+          <input
+            ref={cameraRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only"
+            disabled={disabled}
+            onChange={(e) => {
+              void pick(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </div>
+      )}
+      {processing && <p className="text-xs text-muted-foreground">Preparing image…</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </div>
   );
+}
+
+/**
+ * Downscale large photos (e.g. straight from a phone camera) to at most
+ * 2000px and re-encode as JPEG, so uploads stay small and fast.
+ */
+async function shrinkImage(file: File): Promise<File> {
+  const supported = ACCEPT.split(",").includes(file.type);
+  if (file.type === "image/gif" || (supported && file.size <= 1.5 * 1024 * 1024)) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    if (!blob || (supported && blob.size >= file.size)) return file;
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
 }

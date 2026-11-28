@@ -1,5 +1,5 @@
 import type { Server } from "socket.io";
-import { ADMIN_ROOM, guestRoom } from "@/lib/constants";
+import { STAFF_ROOM, guestRoom } from "@/lib/constants";
 
 /**
  * The Socket.IO server is created by the custom server (server.ts) and shared
@@ -17,8 +17,9 @@ export function getIO() {
   return globalForIO.__io ?? null;
 }
 
-export function emitToAdmins(event: string, payload: unknown) {
-  getIO()?.to(ADMIN_ROOM).emit(event, payload);
+/** Every signed-in staff socket. Lists are permission-filtered by the API on refetch. */
+export function emitToStaff(event: string, payload: unknown) {
+  getIO()?.to(STAFF_ROOM).emit(event, payload);
 }
 
 export function emitToGuest(guestId: string | null | undefined, event: string, payload: unknown) {

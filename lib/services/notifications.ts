@@ -29,7 +29,12 @@ export async function markUserNotificationsRead(userId: string, input: MarkRead)
 
 // ---------- Customer (per table) ----------
 
-const CUSTOMER_TYPES = [NOTIFICATION_TYPE.ORDER_CONFIRMED, NOTIFICATION_TYPE.ORDER_REJECTED];
+const CUSTOMER_TYPES = [
+  NOTIFICATION_TYPE.ORDER_CONFIRMED,
+  NOTIFICATION_TYPE.ORDER_REJECTED,
+  NOTIFICATION_TYPE.PAYMENT_VERIFIED,
+  NOTIFICATION_TYPE.PAYMENT_REJECTED,
+];
 
 export function listTableNotifications(tableId: string) {
   return prisma.notification.findMany({

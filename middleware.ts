@@ -1,21 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { AUTH_COOKIE, verifyToken } from "@/lib/jwt";
 import { DEFAULT_LANG, GUEST_COOKIE } from "@/lib/constants";
+import { STAFF_PAGE_REGEX } from "@/lib/permissions";
 
-const ADMIN_PAGES =
-  /^\/[a-z]{2}\/(dashboard|category|products|tables|waiters|orders|settings)(\/|$)/;
 const SIGNIN_PAGE = /^\/[a-z]{2}\/signin(\/|$)/;
 
+/**
+ * Staff pages need a valid staff token; the staff layout then checks the
+ * exact permission for the page against the database (roles can change).
+ */
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
-  const isAdminPage = ADMIN_PAGES.test(pathname);
+  const isStaffPage = STAFF_PAGE_REGEX.test(pathname);
   const isSignin = SIGNIN_PAGE.test(pathname);
 
-  if (isAdminPage || isSignin) {
+  if (isStaffPage || isSignin) {
     const user = await verifyToken(req.cookies.get(AUTH_COOKIE)?.value);
-    const isAdmin = user?.role === "admin";
 
-    if (isAdminPage && !isAdmin) {
+    if (isStaffPage && !user) {
       const url = new URL(`/${DEFAULT_LANG}/signin`, req.nextUrl);
       url.searchParams.set("callbackUrl", pathname + search);
       const res = NextResponse.redirect(url);
@@ -23,12 +25,15 @@ export async function middleware(req: NextRequest) {
       if (req.cookies.get(AUTH_COOKIE)) res.cookies.delete(AUTH_COOKIE);
       return res;
     }
-    if (isSignin && isAdmin) {
+    if (isSignin && user) {
       return NextResponse.redirect(new URL(`/${DEFAULT_LANG}/dashboard`, req.nextUrl));
     }
   }
 
-  const res = NextResponse.next();
+  // Let server components know which page is being rendered.
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set("x-pathname", pathname);
+  const res = NextResponse.next({ request: { headers: requestHeaders } });
 
   // Every visitor gets an anonymous guest id; it ties orders, push
   // subscriptions and real-time updates to one device.

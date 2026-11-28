@@ -2,14 +2,16 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Receipt, RefreshCw } from "lucide-react";
+import { Hourglass, Landmark, Receipt, RefreshCw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { OrderStatusBadge } from "@/components/status-badge";
+import { OrderStatusBadge, PaymentStatusBadge } from "@/components/status-badge";
+import { PayByBankDialog } from "@/components/customer/pay-by-bank-dialog";
 import { api } from "@/lib/api-client";
 import { cn, formatPrice, shortCode } from "@/lib/utils";
 import type { OrderDetail } from "@/lib/types";
@@ -23,6 +25,7 @@ export default function MyOrdersPage() {
     queryFn: () => api.get<OrderDetail[]>("/api/orders"),
     refetchInterval: 30_000,
   });
+  const [paying, setPaying] = useState<OrderDetail | null>(null);
 
   return (
     <div className="flex flex-col gap-4 px-4 pt-6">
@@ -60,8 +63,9 @@ export default function MyOrdersPage() {
                 <CardDescription>
                   {order.table?.name ?? "—"} · {format(new Date(order.createdAt), "MMM d, h:mm a")}
                 </CardDescription>
-                <CardAction>
+                <CardAction className="flex flex-col items-end gap-1">
                   <OrderStatusBadge status={order.status} />
+                  {status !== "rejected" && <PaymentStatusBadge status={order.paymentStatus} />}
                 </CardAction>
               </CardHeader>
               <CardContent className="space-y-4">
@@ -101,11 +105,39 @@ export default function MyOrdersPage() {
                   <span>Total</span>
                   <span className="tabular-nums">{formatPrice(order.totalPrice)}</span>
                 </div>
+                <PaymentSection order={order} onPay={() => setPaying(order)} />
               </CardContent>
             </Card>
           );
         })
       )}
+      <PayByBankDialog order={paying} onOpenChange={(o) => !o && setPaying(null)} />
+    </div>
+  );
+}
+
+function PaymentSection({ order, onPay }: { order: OrderDetail; onPay: () => void }) {
+  if (order.status.toLowerCase() === "rejected" || order.paymentStatus === "paid") return null;
+  const lastRejected = order.payments.find((p) => p.status === "rejected");
+
+  if (order.paymentStatus === "pending") {
+    return (
+      <p className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+        <Hourglass className="size-4 shrink-0" /> Your receipt is being checked. You&apos;ll be notified once it&apos;s confirmed.
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {lastRejected && (
+        <p className="flex items-center gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <XCircle className="size-4 shrink-0" /> Your last receipt couldn&apos;t be verified. Try again or ask a waiter.
+        </p>
+      )}
+      <Button variant="outline" className="w-full" onClick={onPay}>
+        <Landmark /> Paid by bank transfer? Send receipt
+      </Button>
+      <p className="text-center text-xs text-muted-foreground">Or pay your waiter in cash.</p>
     </div>
   );
 }

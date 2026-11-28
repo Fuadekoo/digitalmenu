@@ -10,32 +10,112 @@ datasource db {
 }
 
 // ---------------------------------------------------------------------------
-// Conventions
-//   * Order status:        "pending" | "confirmed" | "rejected"   (lib/constants.ts)
-//   * Notification type:   "new_order" | "order_confirmed" | "order_rejected"
-//   * User role:           "admin" | "unauthorized"
+// Conventions (see lib/constants.ts and lib/permissions.ts)
+//   * Order status:     "pending" | "confirmed" | "rejected"
+//   * Payment status:   order.paymentStatus "unpaid" | "pending" | "paid"
+//                       payment.status      "pending" | "verified" | "rejected"
+//   * Payment method:   "cash" | "bank_transfer"
+//   * Order source:     "qr" (guest scanned the table) | "staff" (taken by staff)
+//   * Permission keys:  defined in code (lib/permissions.ts), synced by the seed
 //   * Uploaded photos are stored as file names in /filedata and served by
 //     /api/filedata/:file
 // ---------------------------------------------------------------------------
 
-model user {
-  id             String   @id @default(cuid())
-  username       String
-  phone          String   @unique
-  password       String
-  role           String   @default("unauthorized")
-  isActive       Boolean  @default(true)
+/// The hotel/restaurant profile. This app serves a single organization: one row.
+model organization {
+  id                String   @id @default(cuid())
+  name              String
+  tagline           String?
+  description       String?  @db.Text
+  logo              String?
+  coverPhoto        String?
+  phone             String?
+  email             String?
+  website           String?
+  address           String?
+  city              String?
+  country           String?
+  /// Free-form, e.g. "Mon–Sun 7:00–23:00"
+  openingHours      String?
+  telegram          String?
+  facebook          String?
+  instagram         String?
+  /// Shown to guests who pay by bank transfer
+  bankName          String?
+  bankAccountName   String?
+  bankAccountNumber String?
   /// Secret part of every table QR link: /{lang}/{clientPassCode}/{tableId}
-  clientPassCode String?  @unique
-  chatId         String?  @unique
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  clientPassCode    String   @unique
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
 
+// ---------------------------------------------------------------------------
+// Staff & access control (RBAC)
+// ---------------------------------------------------------------------------
+
+model role {
+  id          String           @id @default(cuid())
+  /// Machine name, e.g. "admin", "manager", "cashier", "waiter"
+  name        String           @unique
+  label       String
+  description String?
+  /// Built-in roles can't be deleted or renamed
+  isSystem    Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  permissions rolePermission[]
+  users       user[]
+}
+
+model permission {
+  id          String           @id @default(cuid())
+  /// e.g. "orders.create" — must match lib/permissions.ts
+  key         String           @unique
+  label       String
+  group       String
+  description String?
+  roles       rolePermission[]
+}
+
+model rolePermission {
+  roleId       String
+  permissionId String
+  role         role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
+/// Every staff member (admins, managers, cashiers, waiters…) is a user.
+model user {
+  id        String   @id @default(cuid())
+  username  String
+  phone     String   @unique
+  /// bcrypt hash (see lib/password.ts). Empty = account can't sign in yet.
+  password  String
+  roleId    String
+  isActive  Boolean  @default(true)
+  chatId    String?  @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  role                  role           @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  /// Tables this user serves (as a waiter)
+  tables                table[]
+  ordersTaken           order[]        @relation("OrderTakenBy")
+  paymentsRecorded      payment[]      @relation("PaymentRecordedBy")
+  paymentsVerified      payment[]      @relation("PaymentVerifiedBy")
   notificationsSent     notification[] @relation("NotificationFromUser")
   notificationsReceived notification[] @relation("NotificationToUser")
 
-  @@index([role])
+  @@index([roleId])
 }
+
+// ---------------------------------------------------------------------------
+// Menu
+// ---------------------------------------------------------------------------
 
 model productCategory {
   id        String    @id @default(cuid())
@@ -68,26 +148,31 @@ model product {
   @@index([isAvailable, isFeatured])
 }
 
-model waiters {
-  id        String   @id @default(cuid())
-  name      String
-  phone     String   @unique
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  table     table[]
+model promotion {
+  id          String   @id @default(cuid())
+  title       String?
+  description String?  @db.Text
+  photo       String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
+
+// ---------------------------------------------------------------------------
+// Floor
+// ---------------------------------------------------------------------------
 
 model table {
   id         String   @id @default(cuid())
   name       String
   tNumber    Int      @unique
   roomNumber String?
+  /// The waiter (a user) serving this table
   waiterId   String?
   isOccupied Boolean  @default(false)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
-  waiter                waiters?       @relation(fields: [waiterId], references: [id], onDelete: SetNull)
+  waiter                user?          @relation(fields: [waiterId], references: [id], onDelete: SetNull)
   order                 order[]
   notificationsSent     notification[] @relation("NotificationFromTable")
   notificationsReceived notification[] @relation("NotificationToTable")
@@ -95,27 +180,43 @@ model table {
   @@index([waiterId])
 }
 
+// ---------------------------------------------------------------------------
+// Orders & payments
+// ---------------------------------------------------------------------------
+
 model order {
-  id         String   @id @default(cuid())
-  orderCode  String   @unique @default(cuid())
-  tableId    String?
-  totalPrice Float
-  location   String?
-  phone      String?
-  clientName String?
-  /// Anonymous device id from the guest_session_id cookie
-  guestId    String?
-  status     String   @default("pending")
-  createdBy  String
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id            String   @id @default(cuid())
+  orderCode     String   @unique @default(cuid())
+  tableId       String?
+  totalPrice    Float
+  location      String?
+  /// Optional — guests ordering through a waiter may have no phone
+  phone         String?
+  clientName    String?
+  note          String?  @db.Text
+  /// Anonymous device id from the guest_session_id cookie (QR orders)
+  guestId       String?
+  /// "qr" | "staff"
+  source        String   @default("qr")
+  /// Staff member who took the order (source = "staff")
+  takenById     String?
+  status        String   @default("pending")
+  /// "unpaid" | "pending" (receipt awaiting verification) | "paid"
+  paymentStatus String   @default("unpaid")
+  createdBy     String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   table      table?      @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  takenBy    user?       @relation("OrderTakenBy", fields: [takenById], references: [id], onDelete: SetNull)
   orderItems orderItem[]
+  payments   payment[]
 
   @@index([status, createdAt])
   @@index([guestId, status])
   @@index([tableId])
+  @@index([takenById])
+  @@index([paymentStatus])
   @@index([createdAt])
 }
 
@@ -137,6 +238,38 @@ model orderItem {
   @@index([productId])
 }
 
+model payment {
+  id           String    @id @default(cuid())
+  orderId      String
+  /// "cash" | "bank_transfer"
+  method       String
+  amount       Float
+  /// "pending" | "verified" | "rejected"
+  status       String    @default("pending")
+  /// Photo of the bank-transfer receipt (required for bank_transfer)
+  receiptPhoto String?
+  /// Bank transaction reference, if any
+  reference    String?
+  note         String?   @db.Text
+  /// Staff member who recorded it; null when uploaded by the guest
+  recordedById String?
+  verifiedById String?
+  verifiedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  order      order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  recordedBy user? @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  verifiedBy user? @relation("PaymentVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// Misc
+// ---------------------------------------------------------------------------
+
 model feedBack {
   id         String   @id @default(cuid())
   clientName String
@@ -145,15 +278,6 @@ model feedBack {
   rate       Int
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-}
-
-model promotion {
-  id          String   @id @default(cuid())
-  title       String?
-  description String?  @db.Text
-  photo       String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
 }
 
 model notification {
@@ -165,7 +289,7 @@ model notification {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  // Sender: an admin user or a table. Recipient: an admin user or a table.
+  // Sender: a staff user or a table. Recipient: a staff user or a table.
   fromUserId  String?
   fromTableId String?
   toUserId    String?
@@ -183,7 +307,7 @@ model notification {
 }
 
 /// Web Push subscription. `guestId` is the owner key: a guest cookie id, or
-/// "admin_{userId}" for admins.
+/// "staff_{userId}" for staff members.
 model Subscription {
   id         String   @id @default(uuid())
   guestId    String   @unique

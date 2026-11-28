@@ -9,7 +9,7 @@ QR-code restaurant menu. Guests scan the code on their table, browse the menu an
 ```bash
 npm install
 npx prisma migrate deploy     # or: npx prisma migrate dev
-npm run db:seed               # optional demo data
+npm run db:seed               # roles, hotel profile, admin and demo data
 npm run dev                   # http://localhost:5000
 ```
 
@@ -41,65 +41,93 @@ npm run dev                   # http://localhost:5000
 ```
 app/
   api/                 REST API (route handlers): thin, validate → authorize → call a service
-  [lang]/(admin)/      Admin console (dashboard, orders, products, categories, promotions, tables, waiters)
+  [lang]/(admin)/      Staff console (dashboard, orders, menu, tables, staff, roles, hotel profile)
   [lang]/(customer)/   Guest menu for a table: /[lang]/[passcode]/[tableId]/home
   [lang]/(guest)/      Landing, scan, sign-in, about
 lib/
   services/            Business logic (Prisma). The only place that touches the database
   api/                 HTTP helpers: response envelope, error mapping, guards, uploads
+  permissions.ts       RBAC: permission keys, built-in roles, page → permission map
   zodSchema.ts         Validation schemas shared by the API and the forms
   realtime.ts          Emits Socket.IO events from route handlers
 components/ui/         shadcn/ui components
 server.ts              Custom server: Next.js + Socket.IO (push-only channel)
-middleware.ts          Protects admin pages, issues the anonymous guest cookie
+middleware.ts          Protects staff pages, issues the anonymous guest cookie
 ```
 
-- **All reads and writes go through the REST API.** Socket.IO is used only to push events to browsers (`order:created` to admins, `order:updated` to the guest and admins).
-- **Admins** are identified on the socket by their JWT (the `access_token` cookie, or `auth: { token }` in the handshake). **Guests** are identified by the `guest_session_id` cookie set in middleware, which ties their orders, push subscription and live updates to one device.
+- **All reads and writes go through the REST API.** Socket.IO is used only to push events to browsers (`order:created` and `order:updated` to staff, `order:updated` to the guest).
+- **Staff** are identified on the socket by their JWT (the `access_token` cookie, or `auth: { token }` in the handshake). **Guests** are identified by the `guest_session_id` cookie set in middleware, which ties their orders, push subscription and live updates to one device.
 - **Prices are computed on the server** from the database, with discounts applied. The client only sends product ids and quantities.
+- **One hotel:** the `organization` table holds the single hotel profile (name, logo, contacts, bank details for transfers, and the table QR passcode).
+
+## Staff, roles and permissions (RBAC)
+
+Everyone who signs in is a row in `user` with exactly one `role`. A role is a set of `permission`s (`rolePermission`). Permission keys are defined in `lib/permissions.ts` and synced to the database by the seed.
+
+| Role | Can do |
+| --- | --- |
+| **Administrator** | Everything. Always has every permission, so admins can't lock themselves out |
+| **Manager** | Dashboard, all orders, take/confirm orders, payments and receipt checks, menu, tables, staff |
+| **Cashier** | Dashboard, all orders, record payments, verify bank receipts |
+| **Waiter** | Orders of their own tables, take orders for guests (e.g. without a phone), confirm/reject them, record payments |
+
+- Admins can create extra roles and change permissions on **Roles & permissions**. Changes and deactivations take effect on the next request, because permissions are reloaded from the database every time.
+- Tables are assigned to a waiter (a user). Without `orders.view_all`, staff only see and act on orders for their own tables.
+- Passwords are always stored as bcrypt hashes (`lib/password.ts`; a Prisma extension hashes any plain-text password written to `user`).
+
+## Payments
+
+- **Cash** recorded by staff → verified immediately.
+- **Bank transfer** recorded by staff → a receipt photo is required (take a photo or upload one) → verified immediately.
+- **Bank transfer by a guest** → on *My orders* the guest sees the hotel's bank details and snaps or uploads the receipt → status *Receipt to verify* → staff with `payments.verify` approve or reject it, and the guest is notified.
+- `order.paymentStatus` is `unpaid`, `pending` (a receipt is waiting) or `paid` (verified payments cover the total; partial payments are supported).
 
 ## API reference
 
-Every response uses the same envelope: `{ "data": ... }` on success or `{ "error": { "message", "details?" } }` on failure. Status codes: `401`/`403` for auth problems, `404` when a record is missing, `409` for conflicts (duplicates, records still in use, an order already handled), `422` for validation errors.
+Every response uses the same envelope: `{ "data": ... }` on success or `{ "error": { "message", "details?" } }` on failure. Status codes: `401` not signed in, `403` missing permission, `404` not found, `409` conflicts (duplicates, records still in use, an order already handled), `422` validation errors.
 
 ### Authentication
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/login` | `{ phone, password }` returns `{ token, tokenType: "Bearer", expiresAt, user }` and sets an `httpOnly` `access_token` cookie. 5 attempts per minute per IP and phone number |
+| POST | `/api/auth/login` | `{ phone, password }` returns `{ token, tokenType: "Bearer", expiresAt, user, homePage }` and sets an `httpOnly` `access_token` cookie. Any active staff member can sign in. 5 attempts per minute per IP and phone number |
 | POST | `/api/auth/logout` | Clears the cookie |
-| GET | `/api/auth/me` | The signed-in admin |
+| GET | `/api/auth/me` | The signed-in staff member with role and permissions |
 
-Admin endpoints accept the token either as the cookie (browsers) or as `Authorization: Bearer <token>` (mobile apps and scripts). Tokens are signed with HS256. Every admin request also checks the database, so a deactivated account loses access immediately.
+Staff endpoints accept the token either as the cookie (browsers) or as `Authorization: Bearer <token>` (mobile apps and scripts). Tokens are signed with HS256.
 
-### Admin (requires an admin token)
+### Staff endpoints (required permission in brackets)
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/admin/dashboard` | Stats, 7-day revenue, best sellers, recent orders |
-| GET | `/api/admin/orders?page&pageSize&search&status` | `status` = `pending` / `confirmed` / `rejected` |
-| GET | `/api/admin/orders/:id` | Order with items |
-| POST | `/api/admin/orders/:id/confirm` · `/reject` | Notifies the guest (socket, push and in-app) |
-| GET, POST | `/api/admin/categories` | `?options=true` returns an id/name list. POST is multipart: `cname`, `photo?` |
-| PATCH, DELETE | `/api/admin/categories/:id` | Multipart. The existing photo is kept unless a new one is sent |
-| GET, POST | `/api/admin/products` | Multipart: `name, description?, price, discount, quantity, isAvailable, isFeatured, categoryId, photo` |
-| GET, PATCH, DELETE | `/api/admin/products/:id` | |
-| GET, POST | `/api/admin/promotions` | Multipart: `title, description?, photo, notify?` |
-| PATCH, DELETE | `/api/admin/promotions/:id` | |
-| GET, POST | `/api/admin/tables` | JSON: `{ name, tNumber, roomNumber?, waiterId? }` |
-| PATCH, DELETE | `/api/admin/tables/:id` | |
-| GET | `/api/admin/tables/:id/qrcode` | `{ url }` encoded in the table's QR code |
-| GET, POST | `/api/admin/waiters` | `?options=true` returns an id/name list. JSON: `{ name, phone }` |
-| PATCH, DELETE | `/api/admin/waiters/:id` | Deleting a waiter unassigns their tables |
-| GET, PATCH | `/api/admin/notifications` | PATCH body: `{ ids: [...] }` or `{ all: true }` |
+| GET | `/api/admin/dashboard` | [dashboard.view] Stats, 7-day revenue, best sellers, recent orders |
+| GET | `/api/admin/orders?page&pageSize&search&status&paymentStatus` | [orders.view or orders.view_all] Scoped to own tables without `orders.view_all` |
+| POST | `/api/admin/orders` | [orders.create] `{ tableId, clientName?, phone?, note?, items }`: an order taken by staff |
+| GET | `/api/admin/orders/:id` | Order with items and payments |
+| POST | `/api/admin/orders/:id/confirm` · `/reject` | [orders.manage] Notifies the guest |
+| POST | `/api/admin/orders/:id/payments` | [payments.record] Multipart: `method` (`cash` / `bank_transfer`), `amount?`, `reference?`, `receipt` (image, required for bank transfer) |
+| POST | `/api/admin/payments/:id/verify` | [payments.verify] `{ approve: boolean }` for a guest's receipt |
+| GET, POST | `/api/admin/categories` · `/products` · `/promotions` | [menu.manage] Multipart with photos; `/:id` for PATCH and DELETE |
+| GET, POST | `/api/admin/tables` | [tables.manage] JSON: `{ name, tNumber, roomNumber?, waiterId? }`; `?options=true` [orders.create] returns tables you may order for |
+| PATCH, DELETE | `/api/admin/tables/:id` | [tables.manage] |
+| GET | `/api/admin/tables/:id/qrcode` | [tables.manage] `{ url }` encoded in the table's QR code |
+| GET, POST | `/api/admin/users` | [staff.manage] JSON: `{ username, phone, roleId, password, isActive }`; `?options=true` returns active staff for the waiter picker |
+| PATCH, DELETE | `/api/admin/users/:id` | [staff.manage] Empty password keeps the current one. You can't deactivate or delete yourself or the last admin |
+| GET, POST | `/api/admin/roles` | [roles.manage] JSON: `{ label, description?, permissions: string[] }` |
+| PATCH, DELETE | `/api/admin/roles/:id` | [roles.manage] Built-in roles and roles in use can't be deleted |
+| GET | `/api/admin/permissions` | [roles.manage] |
+| GET, PATCH | `/api/admin/organization` | [organization.manage] Multipart profile fields + `logo` / `coverPhoto` |
+| GET, PATCH | `/api/admin/notifications` | Any staff member. PATCH body: `{ ids: [...] }` or `{ all: true }` |
 
 ### Public / guest
 
 | Method | Path | Notes |
 | --- | --- | --- |
+| GET | `/api/organization` | Public hotel profile (no QR passcode) |
 | GET | `/api/menu` | Promotions, categories and available products |
 | POST | `/api/orders` | `{ passcode, tableId, items: [{ productId, quantity }] }` |
-| GET | `/api/orders` | Orders placed from this device (guest cookie) |
+| GET | `/api/orders` | Orders placed from this device (guest cookie), with payments |
+| POST | `/api/orders/:id/receipt` | Multipart: `receipt` (image), `reference?`: the guest's bank-transfer receipt |
 | POST | `/api/scan` | `{ url }` returns `{ redirectUrl }`. Validates the QR code and blocks moving tables while an order is pending |
 | GET, PATCH | `/api/tables/:tid/notifications` | Header `x-table-passcode` |
 | POST, DELETE | `/api/push/subscribe` | Body: a `PushSubscription` JSON |

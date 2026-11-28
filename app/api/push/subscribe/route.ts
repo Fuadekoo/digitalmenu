@@ -1,15 +1,13 @@
-import { auth } from "@/lib/auth";
+import { currentStaff } from "@/lib/auth";
 import { ok, parseJson, route } from "@/lib/api/http";
 import { requireGuestId } from "@/lib/api/guards";
 import { pushSubscriptionSchema } from "@/lib/zodSchema";
-import { removeSubscription, saveSubscription } from "@/lib/services/push";
+import { removeSubscription, saveSubscription, staffSubscriber } from "@/lib/services/push";
 
-/** Admins subscribe under their user id, guests under their guest cookie. */
+/** Staff subscribe under their user id, guests under their guest cookie. */
 async function owner() {
-  const session = await auth();
-  if (session?.user?.role === "admin") {
-    return { id: `admin_${session.user.id}`, type: "admin" as const };
-  }
+  const staff = await currentStaff();
+  if (staff) return { id: staffSubscriber(staff.id), type: "staff" as const };
   return { id: await requireGuestId(), type: "guest" as const };
 }
 

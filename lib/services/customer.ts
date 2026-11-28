@@ -3,14 +3,14 @@ import prisma from "@/lib/db";
 import { forbidden } from "@/lib/api/http";
 import { ORDER_STATUS } from "@/lib/constants";
 
-/** True when the passcode belongs to an admin and the table exists. */
+/** True when the passcode is the organization's QR passcode and the table exists. */
 export async function hasCustomerAccess(passcode: string, tableId: string) {
   if (!passcode || !tableId) return false;
-  const [owner, table] = await Promise.all([
-    prisma.user.findFirst({ where: { clientPassCode: passcode }, select: { id: true } }),
+  const [org, table] = await Promise.all([
+    prisma.organization.findUnique({ where: { clientPassCode: passcode }, select: { id: true } }),
     prisma.table.findUnique({ where: { id: tableId }, select: { id: true } }),
   ]);
-  return Boolean(owner && table);
+  return Boolean(org && table);
 }
 
 export async function assertCustomerAccess(passcode: string, tableId: string) {

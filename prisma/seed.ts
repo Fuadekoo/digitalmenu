@@ -7,43 +7,77 @@
 import "dotenv/config";
 import { hashPassword } from "../lib/password";
 import prisma from "../lib/db";
+import { SYSTEM_ROLES } from "../lib/permissions";
+import { syncRbac } from "../lib/services/rbac-sync";
 
 const ADMIN = {
   username: "System Admin",
   phone: process.env.SEED_ADMIN_PHONE || "0910737199",
   password: process.env.SEED_ADMIN_PASSWORD || "admin@1234",
-  clientPassCode: "2090",
 };
 
+/** Demo waiters (users with the "waiter" role). They sign in with this password. */
+const WAITER_PASSWORD = process.env.SEED_WAITER_PASSWORD || "waiter@1234";
+const WAITERS = [
+  { username: "Ali", phone: "0911000001" },
+  { username: "Sara", phone: "0911000002" },
+];
+
+async function seedRbac() {
+  await syncRbac();
+  console.log(`✔ roles & permissions (${SYSTEM_ROLES.map((r) => r.name).join(", ")})`);
+}
+
+async function seedOrganization() {
+  const existing = await prisma.organization.findFirst();
+  if (existing) return console.log("• organization exists, kept");
+  await prisma.organization.create({
+    data: {
+      id: "org_default",
+      name: "Digital Menu Hotel",
+      tagline: "Fresh food, served fast",
+      phone: "+251 900 000 000",
+      address: "Bole Road",
+      city: "Addis Ababa",
+      country: "Ethiopia",
+      openingHours: "Mon–Sun 7:00–23:00",
+      bankName: "Commercial Bank of Ethiopia",
+      bankAccountName: "Digital Menu Hotel",
+      bankAccountNumber: "1000000000000",
+      clientPassCode: "2090",
+    },
+  });
+  console.log("✔ organization (QR passcode 2090)");
+}
+
 async function seedAdmin() {
+  const existing = await prisma.user.findUnique({ where: { phone: ADMIN.phone } });
   // Always store a bcrypt hash, never the plain password.
   const password = await hashPassword(ADMIN.password);
-  const existing = await prisma.user.findUnique({ where: { phone: ADMIN.phone } });
-
-  // Don't fail if another account already owns the passcode.
-  const passcodeOwner = await prisma.user.findUnique({ where: { clientPassCode: ADMIN.clientPassCode } });
-  const clientPassCode =
-    !passcodeOwner || passcodeOwner.phone === ADMIN.phone ? ADMIN.clientPassCode : existing?.clientPassCode ?? null;
-
   await prisma.user.upsert({
     where: { phone: ADMIN.phone },
-    // Re-running the seed resets the dev admin's password so you can always sign in.
-    update: { password, role: "admin", isActive: true, clientPassCode },
-    create: { username: ADMIN.username, phone: ADMIN.phone, password, role: "admin", clientPassCode },
+    // Re-running the seed resets the dev admin password so you can always sign in.
+    update: { password, roleId: "role_admin", isActive: true },
+    create: { username: ADMIN.username, phone: ADMIN.phone, password, roleId: "role_admin" },
   });
   console.log(`✔ admin ${existing ? "updated" : "created"} (phone ${ADMIN.phone})`);
 }
 
 async function seedWaiters() {
-  const waiters = [
-    { name: "Ali", phone: "0911000001" },
-    { name: "Sara", phone: "0911000002" },
-  ];
+  const password = await hashPassword(WAITER_PASSWORD);
   const result = [];
-  for (const w of waiters) {
-    result.push(await prisma.waiters.upsert({ where: { phone: w.phone }, update: {}, create: w }));
+  for (const w of WAITERS) {
+    const existing = await prisma.user.findUnique({ where: { phone: w.phone } });
+    result.push(
+      existing
+        ? // Waiters migrated from the old table have no password yet: give them the demo one.
+          existing.password
+          ? existing
+          : await prisma.user.update({ where: { id: existing.id }, data: { password } })
+        : await prisma.user.create({ data: { ...w, password, roleId: "role_waiter" } })
+    );
   }
-  console.log(`✔ ${result.length} waiters`);
+  console.log(`✔ ${result.length} waiters (password for new ones: ${WAITER_PASSWORD})`);
   return result;
 }
 
@@ -141,6 +175,8 @@ async function seedDemoOrders() {
 }
 
 async function main() {
+  await seedRbac();
+  await seedOrganization();
   await seedAdmin();
   const waiters = await seedWaiters();
   await seedTables(waiters.map((w) => w.id));

@@ -69,7 +69,7 @@ export function CustomerNotifications() {
           ) : (
             <ul className="divide-y">
               {items.map((n) => {
-                const ok = n.type === NOTIFICATION_TYPE.ORDER_CONFIRMED;
+                const ok = n.type === NOTIFICATION_TYPE.ORDER_CONFIRMED || n.type === NOTIFICATION_TYPE.PAYMENT_VERIFIED;
                 return (
                   <li key={n.id}>
                     <button

@@ -27,7 +27,7 @@ function ensureConfigured() {
 
 export async function saveSubscription(
   ownerId: string,
-  type: "guest" | "admin",
+  type: "guest" | "staff",
   sub: { endpoint: string; keys: { auth: string; p256dh: string } }
 ) {
   await prisma.subscription.upsert({
@@ -95,8 +95,16 @@ export function pushToGuest(guestId: string | null | undefined, payload: PushPay
   safe(prisma.subscription.findMany({ where: { guestId } }).then((s) => deliver(s, payload)));
 }
 
-export function pushToAdmins(payload: PushPayload) {
-  safe(prisma.subscription.findMany({ where: { type: "admin" } }).then((s) => deliver(s, payload)));
+/** Subscription owner key for a staff member. */
+export const staffSubscriber = (userId: string) => `staff_${userId}`;
+
+export function pushToStaff(userIds: string[], payload: PushPayload) {
+  if (userIds.length === 0) return;
+  safe(
+    prisma.subscription
+      .findMany({ where: { guestId: { in: userIds.map(staffSubscriber) } } })
+      .then((s) => deliver(s, payload))
+  );
 }
 
 export function pushToAllGuests(payload: PushPayload) {

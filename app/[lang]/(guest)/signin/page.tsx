@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react";
 import Image from "next/image";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { api, errorMessage } from "@/lib/api-client";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -25,7 +25,6 @@ export default function SignInPage() {
 }
 
 function SignInForm() {
-  const router = useRouter();
   const params = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -38,18 +37,20 @@ function SignInForm() {
 
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
+    let homePage: string;
     try {
       // Sets the httpOnly JWT cookie; the token is also returned for API clients.
-      await api.post("/api/auth/login", values);
+      ({ homePage } = await api.post<{ homePage: string }>("/api/auth/login", values));
     } catch (e) {
       setError(errorMessage(e));
       return;
     }
     const callbackUrl = params.get("callbackUrl");
-    // Only follow same-site relative paths.
-    const target = callbackUrl?.startsWith("/") && !callbackUrl.startsWith("//") ? callbackUrl : `/${DEFAULT_LANG}/dashboard`;
-    router.replace(target);
-    router.refresh();
+    // Only follow same-site relative paths; otherwise go to the first page this role may open.
+    const target =
+      callbackUrl?.startsWith("/") && !callbackUrl.startsWith("//") ? callbackUrl : `/${DEFAULT_LANG}/${homePage}`;
+    // Full navigation so the staff layout renders with the new session.
+    window.location.assign(target);
   });
 
   return (

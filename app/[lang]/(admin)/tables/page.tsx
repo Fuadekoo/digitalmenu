@@ -12,7 +12,7 @@ import { Copy, Download, Loader2, Pencil, Plus, QrCode, Trash2 } from "lucide-re
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -70,7 +70,7 @@ export default function TablesPage() {
       key: "waiter",
       header: "Waiter",
       cell: (t) =>
-        t.waiter ? <Badge variant="secondary">{t.waiter.name}</Badge> : <span className="text-sm text-muted-foreground">Unassigned</span>,
+        t.waiter ? <Badge variant="secondary">{t.waiter.username}</Badge> : <span className="text-sm text-muted-foreground">Unassigned</span>,
     },
     {
       key: "qr",
@@ -147,7 +147,7 @@ export default function TablesPage() {
 type TableFormValues = z.input<typeof tableSchema>;
 
 function TableForm({ table, onDone }: { table: Table | null; onDone: () => void }) {
-  const waiters = useOptions<{ id: string; name: string }>("waiters", "/api/admin/waiters");
+  const waiters = useOptions<{ id: string; username: string; role: { name: string; label: string } }>("users", "/api/admin/users");
   const form = useForm<TableFormValues, unknown, TableInput>({
     resolver: zodResolver(tableSchema),
     defaultValues: {
@@ -191,6 +191,7 @@ function TableForm({ table, onDone }: { table: Table | null; onDone: () => void 
         </Field>
         <Field>
           <FieldLabel>Waiter (optional)</FieldLabel>
+          <FieldDescription>The waiter sees and takes orders for this table. Add waiters on the Staff page.</FieldDescription>
           <Controller
             control={form.control}
             name="waiterId"
@@ -207,7 +208,8 @@ function TableForm({ table, onDone }: { table: Table | null; onDone: () => void 
                   <SelectItem value={NO_WAITER}>Unassigned</SelectItem>
                   {waiters.data?.map((w) => (
                     <SelectItem key={w.id} value={w.id}>
-                      {w.name}
+                      {w.username}
+                      {w.role.name !== "waiter" && <span className="text-muted-foreground"> · {w.role.label}</span>}
                     </SelectItem>
                   ))}
                 </SelectContent>
