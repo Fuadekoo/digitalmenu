@@ -27,6 +27,10 @@ export const forbidden = (message = "You do not have access to this resource") =
 export const notFound = (message = "Resource not found") =>
   new ApiError(404, message);
 export const conflict = (message: string) => new ApiError(409, message);
+export const tooManyRequests = (retryAfterSeconds: number) =>
+  new ApiError(429, `Too many attempts. Try again in ${retryAfterSeconds} seconds.`, {
+    retryAfter: retryAfterSeconds,
+  });
 
 export function ok<T>(data: T, status = 200) {
   return NextResponse.json({ data }, { status });

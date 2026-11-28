@@ -2,7 +2,7 @@
 
 QR-code restaurant menu. Guests scan the code on their table, browse the menu and place orders from their phone; staff manage the menu and confirm orders from an admin console with real-time updates.
 
-**Stack:** Next.js 15 (App Router) · REST API route handlers · Prisma + MySQL · Auth.js (credentials) · Socket.IO · TanStack Query · shadcn/ui + Tailwind CSS v4 · Web Push
+**Stack:** Next.js 15 (App Router) · REST API route handlers · Prisma 7 + MySQL · JWT auth (jose) · Socket.IO · TanStack Query · shadcn/ui + Tailwind CSS v4 · Web Push
 
 ## Getting started
 
@@ -28,7 +28,8 @@ npm run dev                   # http://localhost:5000
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | MySQL connection string |
-| `AUTH_SECRET` | Auth.js secret (`npx auth secret`) |
+| `JWT_SECRET` | Secret for signing login tokens, at least 32 characters (`openssl rand -base64 32`). Falls back to `AUTH_SECRET` |
+| `JWT_EXPIRES_IN` | Token lifetime in seconds (default `604800`, i.e. 7 days) |
 | `DOMAIN_NAME` | Public origin, e.g. `https://scanmenu.website`. Used for table QR links and to validate scanned codes |
 | `HOSTNAME` / `PORT` | Where the custom server listens (default `localhost:5000`) |
 | `NEXT_PUBLIC_SOCKET_URL` | Optional Socket.IO URL. Leave empty to use the same origin |
@@ -54,14 +55,24 @@ middleware.ts          Protects admin pages, issues the anonymous guest cookie
 ```
 
 - **All reads and writes go through the REST API.** Socket.IO is used only to push events to browsers (`order:created` to admins, `order:updated` to the guest and admins).
-- **Admins** are identified on the socket from their Auth.js session cookie. **Guests** are identified by the `guest_session_id` cookie set in middleware, which ties their orders, push subscription and live updates to one device.
+- **Admins** are identified on the socket by their JWT (the `access_token` cookie, or `auth: { token }` in the handshake). **Guests** are identified by the `guest_session_id` cookie set in middleware, which ties their orders, push subscription and live updates to one device.
 - **Prices are computed on the server** from the database, with discounts applied. The client only sends product ids and quantities.
 
 ## API reference
 
 Every response uses the same envelope: `{ "data": ... }` on success or `{ "error": { "message", "details?" } }` on failure. Status codes: `401`/`403` for auth problems, `404` when a record is missing, `409` for conflicts (duplicates, records still in use, an order already handled), `422` for validation errors.
 
-### Admin (requires an admin session)
+### Authentication
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/auth/login` | `{ phone, password }` returns `{ token, tokenType: "Bearer", expiresAt, user }` and sets an `httpOnly` `access_token` cookie. 5 attempts per minute per IP and phone number |
+| POST | `/api/auth/logout` | Clears the cookie |
+| GET | `/api/auth/me` | The signed-in admin |
+
+Admin endpoints accept the token either as the cookie (browsers) or as `Authorization: Bearer <token>` (mobile apps and scripts). Tokens are signed with HS256. Every admin request also checks the database, so a deactivated account loses access immediately.
+
+### Admin (requires an admin token)
 
 | Method | Path | Notes |
 | --- | --- | --- |

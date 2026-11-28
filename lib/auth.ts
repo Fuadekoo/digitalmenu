@@ -1,44 +1,40 @@
-import NextAuth, { CredentialsSignin } from "next-auth";
-import Credentials from "next-auth/providers/credentials";
+import "server-only";
+import { cookies, headers } from "next/headers";
 import bcryptjs from "bcryptjs";
 import prisma from "./db";
-import authConfig from "./auth.config";
-import { loginSchema } from "./zodSchema";
+import { AUTH_COOKIE, tokenFromHeaders, verifyToken, type AuthUser } from "./jwt";
 
-class InvalidCredentials extends CredentialsSignin {
-  code = "invalid_credentials";
+/**
+ * Current user from the request's JWT (Bearer header or httpOnly cookie).
+ * Use in server components and route handlers. Returns null when signed out.
+ */
+export async function auth(): Promise<{ user: AuthUser } | null> {
+  const [h, c] = await Promise.all([headers(), cookies()]);
+  const token = tokenFromHeaders(h.get("authorization"), null) ?? c.get(AUTH_COOKIE)?.value;
+  const user = await verifyToken(token);
+  return user ? { user } : null;
 }
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
-  ...authConfig,
-  providers: [
-    Credentials({
-      credentials: {
-        phone: { label: "Phone" },
-        password: { label: "Password", type: "password" },
-      },
-      async authorize(credentials) {
-        const parsed = loginSchema.safeParse(credentials);
-        if (!parsed.success) throw new InvalidCredentials();
+// A precomputed hash so unknown phone numbers take as long as wrong passwords
+// (avoids revealing which phone numbers exist through response timing).
+const DUMMY_HASH = bcryptjs.hashSync("timing-safe-placeholder", 10);
 
-        const user = await prisma.user.findUnique({
-          where: { phone: parsed.data.phone },
-          select: {
-            id: true,
-            role: true,
-            username: true,
-            password: true,
-            isActive: true,
-          },
-        });
+/** Verify credentials. Returns the user or null; never says which part was wrong. */
+export async function verifyCredentials(phone: string, password: string): Promise<AuthUser | null> {
+  const user = await prisma.user.findUnique({
+    where: { phone },
+    select: { id: true, role: true, username: true, password: true, isActive: true },
+  });
+  const ok = await bcryptjs.compare(password, user?.password || DUMMY_HASH);
+  if (!user || !ok || !user.isActive) return null;
+  return { id: user.id, role: user.role, name: user.username };
+}
 
-        // Use the same error for every failure so we don't leak which part was wrong.
-        if (!user || !user.isActive || !user.password) throw new InvalidCredentials();
-        const valid = await bcryptjs.compare(parsed.data.password, user.password);
-        if (!valid) throw new InvalidCredentials();
-
-        return { id: user.id, role: user.role, name: user.username };
-      },
-    }),
-  ],
-});
+/** Re-check the database so deactivated or deleted accounts lose access immediately. */
+export async function isActiveAdmin(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { role: true, isActive: true },
+  });
+  return Boolean(user?.isActive && user.role === "admin");
+}

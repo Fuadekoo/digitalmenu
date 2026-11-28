@@ -8,7 +8,7 @@
 import { createServer } from "http";
 import next from "next";
 import { Server } from "socket.io";
-import { getToken } from "next-auth/jwt";
+import { tokenFromHeaders, verifyToken } from "./lib/jwt";
 import { setIO } from "./lib/realtime";
 import { ADMIN_ROOM, GUEST_COOKIE, guestRoom, tableRoom } from "./lib/constants";
 
@@ -31,23 +31,13 @@ function readCookie(header: string | undefined, name: string) {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-/** Verify the Auth.js session cookie sent with the socket handshake. */
-async function resolveAdminId(cookieHeader: string | undefined) {
-  const secret = process.env.AUTH_SECRET;
-  if (!cookieHeader || !secret) return null;
-  for (const secureCookie of [true, false]) {
-    try {
-      const token = await getToken({
-        req: { headers: { cookie: cookieHeader } },
-        secret,
-        secureCookie,
-      });
-      if (token?.role === "admin") return token.id as string;
-    } catch {
-      // try the next cookie name
-    }
-  }
-  return null;
+/**
+ * Verify the admin JWT sent with the socket handshake: the httpOnly cookie for
+ * browsers, or `auth: { token }` for other clients (e.g. a mobile app).
+ */
+async function resolveAdminId(cookieHeader: string | undefined, authToken?: string) {
+  const user = await verifyToken(authToken || tokenFromHeaders(null, cookieHeader));
+  return user?.role === "admin" ? user.id : null;
 }
 
 app
@@ -66,9 +56,9 @@ app
 
     io.on("connection", async (socket) => {
       const cookie = socket.handshake.headers.cookie;
-      const { tableId } = (socket.handshake.auth ?? {}) as { tableId?: string };
+      const { tableId, token } = (socket.handshake.auth ?? {}) as { tableId?: string; token?: string };
 
-      const adminId = await resolveAdminId(cookie);
+      const adminId = await resolveAdminId(cookie, token);
       if (adminId) {
         socket.join(ADMIN_ROOM);
         return;

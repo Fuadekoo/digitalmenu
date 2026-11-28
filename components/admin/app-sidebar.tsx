@@ -3,7 +3,13 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut } from "next-auth/react";
+import { api } from "@/lib/api-client";
+
+async function signOut(lang: string) {
+  await api.post("/api/auth/logout").catch(() => undefined);
+  // Full reload clears all cached admin data.
+  window.location.href = `/${lang}/signin`;
+}
 import {
   ChevronsUpDown,
   LayoutDashboard,
@@ -150,7 +156,7 @@ export function AppSidebar({ lang, userName }: { lang: string; userName: string 
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"
-                  onSelect={() => signOut({ callbackUrl: `/${lang}/signin` })}
+                  onSelect={() => signOut(lang)}
                 >
                   <LogOut />
                   Sign out

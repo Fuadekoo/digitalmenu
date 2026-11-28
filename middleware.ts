@@ -1,26 +1,31 @@
-import NextAuth from "next-auth";
-import { NextResponse } from "next/server";
-import authConfig from "@/lib/auth.config";
+import { NextResponse, type NextRequest } from "next/server";
+import { AUTH_COOKIE, verifyToken } from "@/lib/jwt";
 import { DEFAULT_LANG, GUEST_COOKIE } from "@/lib/constants";
-
-const { auth } = NextAuth(authConfig);
 
 const ADMIN_PAGES =
   /^\/[a-z]{2}\/(dashboard|category|products|tables|waiters|orders|settings)(\/|$)/;
 const SIGNIN_PAGE = /^\/[a-z]{2}\/signin(\/|$)/;
 
-export default auth((req) => {
+export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
-  const isAdmin = req.auth?.user?.role === "admin";
+  const isAdminPage = ADMIN_PAGES.test(pathname);
+  const isSignin = SIGNIN_PAGE.test(pathname);
 
-  if (ADMIN_PAGES.test(pathname) && !isAdmin) {
-    const url = new URL(`/${DEFAULT_LANG}/signin`, req.nextUrl);
-    url.searchParams.set("callbackUrl", pathname + search);
-    return NextResponse.redirect(url);
-  }
+  if (isAdminPage || isSignin) {
+    const user = await verifyToken(req.cookies.get(AUTH_COOKIE)?.value);
+    const isAdmin = user?.role === "admin";
 
-  if (SIGNIN_PAGE.test(pathname) && isAdmin) {
-    return NextResponse.redirect(new URL(`/${DEFAULT_LANG}/dashboard`, req.nextUrl));
+    if (isAdminPage && !isAdmin) {
+      const url = new URL(`/${DEFAULT_LANG}/signin`, req.nextUrl);
+      url.searchParams.set("callbackUrl", pathname + search);
+      const res = NextResponse.redirect(url);
+      // Drop an expired/invalid token so the browser doesn't keep sending it.
+      if (req.cookies.get(AUTH_COOKIE)) res.cookies.delete(AUTH_COOKIE);
+      return res;
+    }
+    if (isSignin && isAdmin) {
+      return NextResponse.redirect(new URL(`/${DEFAULT_LANG}/dashboard`, req.nextUrl));
+    }
   }
 
   const res = NextResponse.next();
@@ -36,7 +41,7 @@ export default auth((req) => {
     });
   }
   return res;
-});
+}
 
 export const config = {
   matcher: [

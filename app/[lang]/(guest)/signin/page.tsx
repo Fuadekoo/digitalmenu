@@ -3,7 +3,7 @@
 import { Suspense, useState } from "react";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { signIn } from "next-auth/react";
+import { api, errorMessage } from "@/lib/api-client";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
@@ -38,9 +38,11 @@ function SignInForm() {
 
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
-    const res = await signIn("credentials", { ...values, redirect: false });
-    if (!res || res.error) {
-      setError("Incorrect phone number or password.");
+    try {
+      // Sets the httpOnly JWT cookie; the token is also returned for API clients.
+      await api.post("/api/auth/login", values);
+    } catch (e) {
+      setError(errorMessage(e));
       return;
     }
     const callbackUrl = params.get("callbackUrl");
