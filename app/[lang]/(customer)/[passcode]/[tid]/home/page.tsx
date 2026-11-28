@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Image from "next/image";
+import { SafeImage as Image } from "@/components/safe-image";
 import { useQuery } from "@tanstack/react-query";
 import { Search, SearchX, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -75,7 +75,7 @@ export default function MenuPage() {
 
       {/* Promotions */}
       {isLoading ? (
-        <Skeleton className="aspect-[16/8] w-full rounded-2xl sm:aspect-[16/6]" />
+        <Skeleton className="aspect-[16/9] max-h-80 w-full rounded-2xl sm:aspect-[16/6] lg:aspect-[16/5]" />
       ) : (
         browsing && <PromotionCarousel promotions={data?.promotions ?? []} />
       )}

@@ -1,5 +1,5 @@
 import "server-only";
-import type { Prisma } from "@/lib/generated/prisma/client";
+import type { Prisma } from "@/prisma/generated/client";
 import prisma from "@/lib/db";
 import { notFound } from "@/lib/api/http";
 import { removeImage, saveImage } from "@/lib/api/upload";

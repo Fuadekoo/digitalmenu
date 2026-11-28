@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
+import { SafeImage as Image } from "@/components/safe-image";
 import { useQuery } from "@tanstack/react-query";
 import { format, formatDistanceToNow } from "date-fns";
 import { Check, Eye, Loader2, X } from "lucide-react";
@@ -87,22 +87,23 @@ export default function OrdersPage() {
       key: "actions",
       header: <span className="sr-only">Actions</span>,
       className: "text-right",
+      mobile: "footer",
       cell: (o) => {
         const pending = o.status.toLowerCase() === "pending";
         const busy = (confirm.isPending && confirm.variables === o.id) || (reject.isPending && reject.variables === o.id);
         return (
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center justify-end gap-1.5 max-md:[&>button:not(:first-child)]:flex-1">
             <Button variant="ghost" size="icon-sm" onClick={() => setViewing(o.id)} aria-label="View order">
               <Eye />
             </Button>
             {pending && (
               <>
                 <Button variant="outline" size="sm" onClick={() => setRejecting(o)} disabled={busy}>
-                  <X /> <span className="hidden lg:inline">Reject</span>
+                  <X /> <span className="md:max-lg:hidden">Reject</span>
                 </Button>
                 <Button size="sm" onClick={() => confirm.mutate(o.id)} disabled={busy}>
                   {confirm.isPending && confirm.variables === o.id ? <Loader2 className="animate-spin" /> : <Check />}
-                  <span className="hidden lg:inline">Confirm</span>
+                  <span className="md:max-lg:hidden">Confirm</span>
                 </Button>
               </>
             )}
@@ -134,7 +135,7 @@ export default function OrdersPage() {
               table.onPageChange(1);
             }}
           >
-            <TabsList>
+            <TabsList className="max-w-full overflow-x-auto max-sm:w-full">
               <TabsTrigger value="pending">Pending</TabsTrigger>
               <TabsTrigger value="confirmed">Confirmed</TabsTrigger>
               <TabsTrigger value="rejected">Rejected</TabsTrigger>

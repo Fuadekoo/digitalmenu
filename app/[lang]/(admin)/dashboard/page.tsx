@@ -42,21 +42,21 @@ export default function DashboardPage() {
     <div className="flex flex-col gap-6">
       <PageHeader title="Dashboard" description="A live overview of today's activity." />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {stats.map((s) => (
           <Card key={s.label} className={s.highlight ? "border-primary/40 bg-accent/40" : undefined}>
             <CardHeader>
-              <CardDescription>{s.label}</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums">
+              <CardDescription className="text-xs sm:text-sm">{s.label}</CardDescription>
+              <CardTitle className="text-xl font-semibold tabular-nums sm:text-2xl">
                 {isLoading ? <Skeleton className="h-8 w-24" /> : s.value ?? "—"}
               </CardTitle>
               <CardAction>
-                <div className="rounded-lg bg-primary/10 p-2 text-primary">
+                <div className="hidden rounded-lg bg-primary/10 p-2 text-primary sm:block">
                   <s.icon className="size-4" />
                 </div>
               </CardAction>
             </CardHeader>
-            <CardContent className="text-xs text-muted-foreground">{s.hint}</CardContent>
+            <CardContent className="hidden text-xs text-muted-foreground sm:block">{s.hint}</CardContent>
           </Card>
         ))}
       </div>
@@ -69,9 +69,9 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent>
             {isLoading ? (
-              <Skeleton className="h-[260px] w-full" />
+              <Skeleton className="h-[200px] w-full sm:h-[260px]" />
             ) : (
-              <ChartContainer config={chartConfig} className="h-[260px] w-full">
+              <ChartContainer config={chartConfig} className="h-[200px] w-full sm:h-[260px]">
                 <BarChart data={weekly} margin={{ left: 4, right: 4 }}>
                   <CartesianGrid vertical={false} />
                   <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} />
@@ -145,7 +145,7 @@ export default function DashboardPage() {
           ) : data?.recentOrders.length ? (
             <ul className="divide-y">
               {data.recentOrders.map((o) => (
-                <li key={o.id} className="flex items-center gap-4 px-6 py-3 text-sm">
+                <li key={o.id} className="flex items-center gap-3 px-4 py-3 text-sm sm:gap-4 sm:px-6">
                   <div className="hidden rounded-lg bg-muted p-2 sm:block">
                     <Armchair className="size-4 text-muted-foreground" />
                   </div>
@@ -157,8 +157,8 @@ export default function DashboardPage() {
                       {formatDistanceToNow(new Date(o.createdAt), { addSuffix: true })}
                     </p>
                   </div>
-                  <OrderStatusBadge status={o.status} />
-                  <span className="w-28 text-right font-medium tabular-nums">{formatPrice(o.totalPrice)}</span>
+                  <OrderStatusBadge status={o.status} className="hidden min-[360px]:inline-flex" />
+                  <span className="text-right font-medium tabular-nums sm:w-28">{formatPrice(o.totalPrice)}</span>
                 </li>
               ))}
             </ul>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
+import { SafeImage as Image } from "@/components/safe-image";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { fileUrl, cn } from "@/lib/utils";
 import type { Promotion } from "@/lib/types";
@@ -35,7 +35,7 @@ export function PromotionCarousel({ promotions }: { promotions: Promotion[] }) {
         {promotions.map((p, i) => (
           <div
             key={p.id}
-            className="relative aspect-[16/8] w-full shrink-0 sm:aspect-[16/6]"
+            className="relative aspect-[16/9] max-h-80 w-full shrink-0 sm:aspect-[16/6] lg:aspect-[16/5]"
             aria-hidden={i !== index}
           >
             <Image

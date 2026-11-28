@@ -21,8 +21,9 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} min-h-dvh`}>
+    // Font variables must live on <html>: the theme resolves `font-sans` there.
+    <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable}`}>
+      <body className="min-h-dvh overflow-x-hidden">
         <Providers>{children}</Providers>
       </body>
     </html>

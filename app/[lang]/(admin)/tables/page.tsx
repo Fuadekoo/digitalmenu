@@ -111,6 +111,7 @@ export default function TablesPage() {
       />
 
       <DataTable
+        mobilePrimaryKey="name"
         columns={columns}
         rows={data?.items}
         rowKey={(t) => t.id}

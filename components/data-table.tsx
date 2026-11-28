@@ -29,6 +29,14 @@ export interface Column<T> {
   header: ReactNode;
   cell: (row: T, index: number) => ReactNode;
   className?: string;
+  /**
+   * Phone layout (rows render as cards below the `md` breakpoint):
+   *  - "hide":   leave this column out of the card
+   *  - "footer": render full-width at the bottom of the card (good for action buttons)
+   * By default a column named "actions" sits in the card's top-right corner and
+   * every other column becomes a label/value pair.
+   */
+  mobile?: "hide" | "footer";
 }
 
 interface DataTableProps<T> {
@@ -45,6 +53,8 @@ interface DataTableProps<T> {
   toolbar?: ReactNode;
   emptyTitle?: string;
   emptyDescription?: string;
+  /** Column shown as the card title on phones (defaults to the first column). */
+  mobilePrimaryKey?: string;
 }
 
 const PAGE_SIZES = [10, 25, 50, 100];
@@ -63,6 +73,7 @@ export function DataTable<T>({
   toolbar,
   emptyTitle = "Nothing here yet",
   emptyDescription = "Records you add will show up here.",
+  mobilePrimaryKey,
 }: DataTableProps<T>) {
   const [search, setSearch] = useState("");
   const debounced = useDebounce(search);
@@ -105,9 +116,60 @@ export function DataTable<T>({
         {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar}</div>}
       </div>
 
+      {/* Phones: one card per row */}
+      <div className={cn("flex flex-col gap-3 transition-opacity md:hidden", isFetching && !isLoading && "opacity-70")}>
+        {isLoading ? (
+          Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 w-full rounded-xl" />)
+        ) : rows && rows.length > 0 ? (
+          rows.map((row, i) => {
+            const index = (page - 1) * pageSize + i;
+            const primary = columns.find((c) => c.key === (mobilePrimaryKey ?? columns[0]?.key));
+            const corner = columns.find((c) => c.key === "actions" && c.mobile !== "footer");
+            const footer = columns.filter((c) => c.mobile === "footer");
+            const details = columns.filter(
+              (c) => c !== primary && c !== corner && c.mobile !== "footer" && c.mobile !== "hide"
+            );
+            return (
+              <div key={rowKey(row)} className="rounded-xl border bg-card p-4 shadow-xs">
+                <div className="flex items-start gap-3">
+                  <div className="min-w-0 flex-1">{primary?.cell(row, index)}</div>
+                  {corner && <div className="-mt-1 -mr-2 shrink-0">{corner.cell(row, index)}</div>}
+                </div>
+                {details.length > 0 && (
+                  <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3 text-sm">
+                    {details.map((col) => (
+                      <div key={col.key} className="min-w-0">
+                        <dt className="mb-0.5 text-xs text-muted-foreground">{col.header}</dt>
+                        <dd className="min-w-0 truncate">{col.cell(row, index)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {footer.map((col) => (
+                  <div key={col.key} className="mt-3 border-t pt-3">
+                    {col.cell(row, index)}
+                  </div>
+                ))}
+              </div>
+            );
+          })
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border bg-card px-6 py-12 text-center">
+            <div className="rounded-full bg-muted p-3">
+              <Inbox className="size-5 text-muted-foreground" />
+            </div>
+            <p className="font-medium">{debounced ? "No matching results" : emptyTitle}</p>
+            <p className="text-sm text-muted-foreground">
+              {debounced ? `Nothing matches "${debounced}".` : emptyDescription}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Tablets & up: classic table */}
       <div
         className={cn(
-          "overflow-hidden rounded-xl border bg-card transition-opacity",
+          "hidden overflow-hidden rounded-xl border bg-card transition-opacity md:block",
           isFetching && !isLoading && "opacity-70"
         )}
       >
