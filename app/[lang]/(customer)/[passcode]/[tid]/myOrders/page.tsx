@@ -1,213 +1,111 @@
 "use client";
-import React, { useState } from "react";
-import { X, FileText, ShoppingBag, Loader2 } from "lucide-react";
-import useAction from "@/hooks/useActions";
-import { gateOrderIds } from "@/actions/customer/myorder"; // Ensure this action exists and accepts an array of IDs
-import { useCart } from "@/hooks/useCart"; // To get order IDs from localStorage
 
-// --- Interfaces for our data structures (matching Prisma schema) ---
-interface OrderItem {
-  id: string;
-  quantity: number;
-  price: number;
-  product: {
-    name: string;
-  };
-}
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { format } from "date-fns";
+import { Receipt, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { OrderStatusBadge } from "@/components/status-badge";
+import { api } from "@/lib/api-client";
+import { cn, formatPrice, shortCode } from "@/lib/utils";
+import type { OrderDetail } from "@/lib/types";
 
-interface Order {
-  id: string;
-  table: {
-    name: string;
-    id?: string;
-    createdAt?: Date | string;
-    updatedAt?: Date | string;
-    tNumber?: number;
-    roomNumber?: string | null;
-    waiterId?: string | null;
-    isOccupied?: boolean;
-  } | null;
-  totalPrice: number;
-  status: "pending" | "completed" | "cancelled";
-  createdAt: string;
-  orderItems: OrderItem[];
-}
+const STEPS = ["Sent", "Confirmed", "Enjoy!"];
 
-// --- Helper to get status color ---
-const getStatusClass = (status: Order["status"]) => {
-  switch (status) {
-    case "completed":
-      return "bg-green-100 text-green-800";
-    case "pending":
-      return "bg-yellow-100 text-yellow-800";
-    case "cancelled":
-      return "bg-red-100 text-red-800";
-    default:
-      return "bg-gray-100 text-gray-800";
-  }
-};
-
-function Page() {
-  const { orderIds } = useCart(); // Get the list of order IDs from the cart store
-  console.log("Order IDs from cart:", orderIds);
-  // Pass the orderIds array to the useAction hook to fetch the data
-  const [orderdata, , isLoadingOrder] = useAction(
-    gateOrderIds,
-    [true, () => {}],
-    orderIds
-  );
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+export default function MyOrdersPage() {
+  const { lang, passcode, tid } = useParams<{ lang: string; passcode: string; tid: string }>();
+  const { data, isLoading, isFetching, refetch } = useQuery({
+    queryKey: ["my-orders"],
+    queryFn: () => api.get<OrderDetail[]>("/api/orders"),
+    refetchInterval: 30_000,
+  });
 
   return (
-    <div className="p-4 bg-gray-50 min-h-screen font-sans">
-      <h1 className="text-3xl font-bold text-gray-800 mb-6">My Orders</h1>
-
-      {/* Loading State */}
-      {isLoadingOrder && (
-        <div className="flex justify-center items-center py-20">
-          <Loader2 className="h-8 w-8 animate-spin text-primary-500" />
-          <p className="ml-4 text-gray-600">Loading your orders...</p>
+    <div className="flex flex-col gap-4 px-4 pt-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">My orders</h1>
+          <p className="text-sm text-muted-foreground">Orders placed from this device.</p>
         </div>
-      )}
+        <Button variant="outline" size="icon" onClick={() => refetch()} disabled={isFetching} aria-label="Refresh">
+          <RefreshCw className={cn(isFetching && "animate-spin")} />
+        </Button>
+      </div>
 
-      {/* Empty State */}
-      {!isLoadingOrder && (!orderdata || orderdata.length === 0) && (
-        <div className="text-center py-20 bg-white rounded-lg shadow-md">
-          <ShoppingBag className="mx-auto h-12 w-12 text-gray-400" />
-          <h3 className="mt-2 text-lg font-medium text-gray-900">
-            No orders found
-          </h3>
-          <p className="mt-1 text-sm text-gray-500">
-            You haven &apos;t placed any orders yet.
-          </p>
-        </div>
-      )}
-
-      {/* Orders List */}
-      {!isLoadingOrder && orderdata && orderdata.length > 0 && (
-        <div className="space-y-4">
-          {orderdata.map((order) => (
-            <div
-              key={order.id}
-              className="bg-white p-4 rounded-lg shadow-md flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4"
-            >
-              <div className="flex-grow grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
-                <div>
-                  <p className="font-semibold text-gray-500">Order Code</p>
-                  <p className="text-gray-900 font-bold">
-                    #
-                    {(order.orderCode ?? order.id)
-                      .substring(0, 8)
-                      .toUpperCase()}
-                  </p>
-                </div>
-                <div>
-                  <p className="font-semibold text-gray-500">Table Number</p>
-                  <p className="text-gray-900">{order.table?.tNumber}</p>
-                </div>
-                <div>
-                  <p className="font-semibold text-gray-500">Total</p>
-                  <p className="text-gray-900 font-bold">
-                    ${order.totalPrice.toFixed(2)}
-                  </p>
-                </div>
-                <div>
-                  <p className="font-semibold text-gray-500">Status</p>
-                  <span
-                    className={`px-2 py-1 rounded-full text-xs font-medium capitalize ${getStatusClass(
-                      order.status as "pending" | "completed" | "cancelled"
-                    )}`}
-                  >
-                    {order.status}
-                  </span>
-                </div>
-              </div>
-              <div className="flex-shrink-0 w-full sm:w-auto">
-                <button
-                  onClick={() =>
-                    setSelectedOrder({
-                      ...order,
-                      createdAt:
-                        typeof order.createdAt === "string"
-                          ? order.createdAt
-                          : order.createdAt.toISOString(),
-                      status:
-                        order.status === "pending" ||
-                        order.status === "completed" ||
-                        order.status === "cancelled"
-                          ? order.status
-                          : "pending",
-                    })
-                  }
-                  className="w-full sm:w-auto bg-primary-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-primary-700 transition-colors flex items-center justify-center gap-2"
-                >
-                  <FileText size={16} />
-                  Details
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Order Details Modal */}
-      {selectedOrder && (
-        <div
-          className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4"
-          onClick={() => setSelectedOrder(null)}
-        >
-          <div
-            className="bg-white rounded-xl shadow-2xl w-full max-w-lg p-6 animate-in fade-in-0 zoom-in-95"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-2xl font-bold text-gray-800">
-                Order Details
-              </h2>
-              <button
-                onClick={() => setSelectedOrder(null)}
-                className="p-1 rounded-full hover:bg-gray-200"
-              >
-                <X size={24} className="text-gray-600" />
-              </button>
-            </div>
-            <div className="mb-6 border-b pb-4 text-sm text-gray-600">
-              <p>
-                <strong>Order Code:</strong> #
-                {selectedOrder.id.substring(0, 8).toUpperCase()}
-              </p>
-              <p>
-                <strong>Date:</strong>{" "}
-                {new Date(selectedOrder.createdAt).toLocaleString()}
-              </p>
-            </div>
-            <h3 className="text-lg font-semibold mb-3 text-gray-800">Items</h3>
-            <div className="space-y-3 max-h-60 overflow-y-auto pr-2">
-              {selectedOrder.orderItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex justify-between items-center text-sm"
-                >
-                  <p className="text-gray-700 flex-1">{item.product.name}</p>
-                  <p className="text-gray-500 w-20 text-center">
-                    {item.quantity} x ${item.price.toFixed(2)}
-                  </p>
-                  <p className="font-semibold text-gray-800 w-20 text-right">
-                    ${(item.price * item.quantity).toFixed(2)}
-                  </p>
-                </div>
-              ))}
-            </div>
-            <div className="border-t mt-6 pt-4 flex justify-end">
-              <p className="text-xl font-bold text-gray-900">
-                Total: ${selectedOrder.totalPrice.toFixed(2)}
-              </p>
-            </div>
+      {isLoading ? (
+        Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-48 w-full rounded-xl" />)
+      ) : !data?.length ? (
+        <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed bg-background px-6 py-16 text-center">
+          <div className="rounded-full bg-accent p-3">
+            <Receipt className="size-6 text-primary" />
           </div>
+          <p className="font-medium">No orders yet</p>
+          <p className="text-sm text-muted-foreground">When you place an order it will show up here with live status.</p>
+          <Button asChild className="mt-2">
+            <Link href={`/${lang}/${passcode}/${tid}/home`}>Browse the menu</Link>
+          </Button>
         </div>
+      ) : (
+        data.map((order) => {
+          const status = order.status.toLowerCase();
+          const step = status === "pending" ? 0 : status === "rejected" ? -1 : 2;
+          return (
+            <Card key={order.id}>
+              <CardHeader>
+                <CardTitle className="font-mono">{shortCode(order.orderCode)}</CardTitle>
+                <CardDescription>
+                  {order.table?.name ?? "—"} · {format(new Date(order.createdAt), "MMM d, h:mm a")}
+                </CardDescription>
+                <CardAction>
+                  <OrderStatusBadge status={order.status} />
+                </CardAction>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {step >= 0 ? (
+                  <ol className="grid grid-cols-3 gap-2" aria-label="Order progress">
+                    {STEPS.map((label, i) => (
+                      <li key={label} className="space-y-1.5">
+                        <div
+                          className={cn(
+                            "h-1.5 rounded-full",
+                            i <= step ? "bg-primary" : "bg-muted",
+                            i === step && status === "pending" && "animate-pulse"
+                          )}
+                        />
+                        <p className={cn("text-xs", i <= step ? "font-medium text-foreground" : "text-muted-foreground")}>{label}</p>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                    This order couldn&apos;t be accepted. Please ask a waiter for help.
+                  </p>
+                )}
+
+                <ul className="space-y-1.5 text-sm">
+                  {order.orderItems.map((item) => (
+                    <li key={item.id} className="flex justify-between gap-3">
+                      <span className="truncate">
+                        <span className="text-muted-foreground tabular-nums">{item.quantity}×</span> {item.product.name}
+                      </span>
+                      <span className="tabular-nums">{formatPrice(item.price * item.quantity)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <Separator />
+                <div className="flex justify-between font-semibold">
+                  <span>Total</span>
+                  <span className="tabular-nums">{formatPrice(order.totalPrice)}</span>
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })
       )}
     </div>
   );
 }
-
-export default Page;

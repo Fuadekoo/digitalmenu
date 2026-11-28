@@ -1,72 +1,44 @@
-import NextAuth, { CredentialsSignin, NextAuthConfig } from "next-auth";
-import { DefaultJWT } from "next-auth/jwt";
+import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcryptjs from "bcryptjs";
 import prisma from "./db";
+import authConfig from "./auth.config";
 import { loginSchema } from "./zodSchema";
-// import { Role } from "@prisma/client";
 
-declare module "next-auth" {
-  interface User {
-    id?: string;
-    role: string;
-  }
+class InvalidCredentials extends CredentialsSignin {
+  code = "invalid_credentials";
 }
 
-declare module "next-auth/jwt" {
-  interface JWT extends DefaultJWT {
-    id: string;
-    role: string;
-  }
-}
-
-export class CustomError extends CredentialsSignin {
-  constructor(code: string) {
-    super();
-    this.code = code;
-  }
-}
-
-const authConfig = {
-  trustHost: true,
-  pages: {
-    signIn: "/en/signin",
-    signOut: "/signout",
-  },
-  callbacks: {
-    authorized: async ({ auth, request: { nextUrl } }) => {
-      if (auth) {
-        if (nextUrl.pathname.startsWith("/en/signin")) {
-          return Response.redirect(new URL("/en/dashboard", nextUrl));
-        } else return true;
-      } else if (nextUrl.pathname.startsWith("/en/dashboard")) {
-        return false;
-      } else return true;
-    },
-
-    jwt: async ({ token, user }) => {
-      return { ...token, ...user };
-    },
-    session: async ({ session, token }) => {
-      return { ...session, user: { ...session.user, ...token } };
-    },
-  },
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  ...authConfig,
   providers: [
     Credentials({
+      credentials: {
+        phone: { label: "Phone" },
+        password: { label: "Password", type: "password" },
+      },
       async authorize(credentials) {
-        const { phone, password } = await loginSchema.parseAsync(credentials);
-        const user = await prisma.user.findFirst({
-          where: { phone },
-          select: { id: true, role: true, password: true },
+        const parsed = loginSchema.safeParse(credentials);
+        if (!parsed.success) throw new InvalidCredentials();
+
+        const user = await prisma.user.findUnique({
+          where: { phone: parsed.data.phone },
+          select: {
+            id: true,
+            role: true,
+            username: true,
+            password: true,
+            isActive: true,
+          },
         });
-        if (!user) throw new CustomError("Invalid Phone Number");
-        if (!user.password) throw new CustomError("Password Not Set");
-        if (!(await bcryptjs.compare(password, user.password)))
-          throw new CustomError("Invalid Password");
-        return { id: user.id, role: user.role };
+
+        // Use the same error for every failure so we don't leak which part was wrong.
+        if (!user || !user.isActive || !user.password) throw new InvalidCredentials();
+        const valid = await bcryptjs.compare(parsed.data.password, user.password);
+        if (!valid) throw new InvalidCredentials();
+
+        return { id: user.id, role: user.role, name: user.username };
       },
     }),
   ],
-} satisfies NextAuthConfig;
-
-export const { handlers, auth, signIn, signOut } = NextAuth(authConfig);
+});

@@ -1,57 +1,32 @@
-import React from "react";
-import { customerAuth } from "@/actions/customer/clientauth";
-import UserLayout from "@/components/userLayout";
+import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import { Home, User, ShoppingBasket } from "lucide-react";
-// import Footer from "@/components/footer";
-// import CustomerSocketHandler from "@/components/CustomerSocketHandler";
-import { SocketProvider } from "@/components/SocketProvider";
-import TableSocketRegistrar from "@/components/TableSocketRegistrar";
+import { getTableInfo, hasCustomerAccess } from "@/lib/services/customer";
+import { SocketProvider } from "@/components/socket-provider";
+import { CustomerHeader, CustomerBottomNav } from "@/components/customer/customer-shell";
+import { CustomerRealtime } from "@/components/customer/customer-realtime";
 
-export default async function Layout({
+export default async function CustomerLayout({
   children,
   params,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   params: Promise<{ lang: string; passcode: string; tid: string }>;
 }) {
-  const { passcode, tid } = await params;
-
-  // Define menu inside the function to access params
-  const menu = [
-    {
-      label: "Home",
-      url: `${passcode}/${tid}/home`,
-      icon: <Home size={18} />,
-    },
-    {
-      label: "My Orders",
-      url: `${passcode}/${tid}/myOrders`,
-      icon: <ShoppingBasket size={18} />,
-    },
-    {
-      label: "About",
-      url: `${passcode}/${tid}/about`,
-      icon: <User size={18} />,
-    },
-  ];
-
-  // Check customer auth using passcode and tid from URL
-  const isAuth = await customerAuth(passcode, tid);
-  if (!isAuth) {
-    redirect("/en/forbidden");
+  const { lang, passcode, tid } = await params;
+  if (!(await hasCustomerAccess(passcode, tid))) {
+    redirect(`/${lang}/forbidden`);
   }
-
-  const isManager = false;
+  const table = await getTableInfo(tid);
+  const base = `/${lang}/${passcode}/${tid}`;
 
   return (
-    <UserLayout menu={menu} isManager={isManager}>
-      {/* <LocationPopup /> */}
-      <SocketProvider tableId={tid}>
-        <TableSocketRegistrar />
-        {children}
-      </SocketProvider>
-      {/* <Footer /> */}
-    </UserLayout>
+    <SocketProvider tableId={tid}>
+      <CustomerRealtime />
+      <div className="flex min-h-dvh flex-col bg-muted/30">
+        <CustomerHeader base={base} tableName={table?.name ?? "Your table"} tableNumber={table?.tNumber} />
+        <main className="mx-auto w-full max-w-5xl flex-1 pb-28 md:pb-10">{children}</main>
+        <CustomerBottomNav base={base} />
+      </div>
+    </SocketProvider>
   );
 }

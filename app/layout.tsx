@@ -1,40 +1,29 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
 import Providers from "./providers";
-// import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-// import { Toaster } from "react-hot-toast";
 
-// const geistSans = Geist({
-//   variable: "--font-geist-sans",
-//   subsets: ["latin"],
-// });
-
-// const geistMono = Geist_Mono({
-//   variable: "--font-geist-mono",
-//   subsets: ["latin"],
-// });
+const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
+const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 
 export const metadata: Metadata = {
-  title: "Digital Menu",
-  description: "A digital menu for restaurants and cafes",
+  title: { default: "Digital Menu", template: "%s · Digital Menu" },
+  description: "Scan the QR code on your table to browse the menu and order instantly.",
+  applicationName: "Digital Menu",
+  icons: { icon: "/logo.png", apple: "/logo.png" },
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export const viewport: Viewport = {
+  themeColor: "#f97316",
+  width: "device-width",
+  initialScale: 1,
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <body
-        // className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-        suppressHydrationWarning={true}
-        className="overflow-hidden"
-      >
-        <Providers>
-          {/* <Toaster /> */}
-          {children}
-        </Providers>
+    <html lang="en" suppressHydrationWarning>
+      <body className={`${geistSans.variable} ${geistMono.variable} min-h-dvh`}>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

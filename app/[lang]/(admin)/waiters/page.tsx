@@ -1,307 +1,180 @@
 "use client";
-import React, { useState } from "react";
-import useAction from "@/hooks/useActions";
-import {
-  getWaiters,
-  createWaiter,
-  deleteWaiter,
-  updateWaiter,
-} from "@/actions/admin/waiters";
-import CustomTable from "@/components/custom-table";
-import { Button } from "@heroui/react";
-import { addToast } from "@heroui/toast";
-import { z } from "zod";
+
+import { useState } from "react";
+import { format } from "date-fns";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2 } from "lucide-react";
+import { Loader2, Pencil, Phone, Plus, Trash2 } from "lucide-react";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DataTable, useTableState, type Column } from "@/components/data-table";
+import { PageHeader } from "@/components/page-header";
+import { RowActions } from "@/components/row-actions";
+import { useApiMutation, usePaginatedList } from "@/hooks/use-api";
+import { api } from "@/lib/api-client";
+import { waiterSchema, type WaiterInput } from "@/lib/zodSchema";
+import type { Waiter } from "@/lib/types";
 
-// Define waiter schema
-const waiterSchema = z.object({
-  name: z.string().min(1, "Name is required"),
-  phone: z.string().min(1, "Phone is required"),
-});
+const KEY = "waiters";
 
-interface WaiterItem {
-  id: string | number;
-  key?: string | number;
-  name: string;
-  phone: string;
-  createdAt?: string;
-}
+export default function WaitersPage() {
+  const table = useTableState();
+  const { data, isLoading, isFetching } = usePaginatedList<Waiter>(KEY, "/api/admin/waiters", table.params);
 
-interface ColumnDef {
-  key: string;
-  label: string;
-  renderCell?: (item: Record<string, string>) => React.ReactNode;
-}
+  const [editing, setEditing] = useState<Waiter | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [deleting, setDeleting] = useState<Waiter | null>(null);
 
-function Page() {
-  const [showModal, setShowModal] = useState(false);
-  const [editWaiter, setEditWaiter] = useState<WaiterItem | null>(null);
-
-  const {
-    handleSubmit,
-    register,
-    reset,
-    setValue,
-    formState: { errors },
-  } = useForm<z.infer<typeof waiterSchema>>({
-    resolver: zodResolver(waiterSchema),
+  const remove = useApiMutation((id: string) => api.delete(`/api/admin/waiters/${id}`), {
+    success: "Waiter removed",
+    invalidate: [KEY, "tables"],
+    onSuccess: () => setDeleting(null),
   });
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
 
-  const [waiterData, refreshWaiters, isLoadingWaiters] = useAction(
-    getWaiters,
-    [true, () => {}],
-    search,
-    page,
-    pageSize
-  );
-
-  const [, executeDeleteWaiter, isLoadingDelete] = useAction(deleteWaiter, [
-    ,
-    (response) => {
-      if (response) {
-        addToast({
-          title: "Success",
-          description: response?.message || "Waiter deleted.",
-        });
-        refreshWaiters();
-      } else {
-        addToast({
-          title: "Error",
-          description: "Failed to delete waiter.",
-        });
-      }
-    },
-  ]);
-
-  const [, waiterAction, isLoadingCreate] = useAction(createWaiter, [
-    ,
-    (response) => {
-      if (response) {
-        addToast({
-          title: "Success",
-          description: response?.message || "Waiter created.",
-        });
-        setShowModal(false);
-        reset();
-        refreshWaiters();
-      } else {
-        addToast({
-          title: "Error",
-          description: response || "Failed to create waiter.",
-        });
-      }
-    },
-  ]);
-
-  const [, updateWaiterAction, isLoadingUpdate] = useAction(updateWaiter, [
-    ,
-    (response) => {
-      if (response) {
-        addToast({
-          title: "Success",
-          description: response?.message || "Waiter updated.",
-        });
-        setShowModal(false);
-        setEditWaiter(null);
-        reset();
-        refreshWaiters();
-      } else {
-        addToast({
-          title: "Error",
-          description: "Failed to update waiter.",
-        });
-      }
-    },
-  ]);
-
-  const handleDeleteWaiter = async (id: string | number) => {
-    if (window.confirm("Are you sure you want to delete this waiter?")) {
-      await executeDeleteWaiter(id.toString());
-    }
+  const openForm = (w: Waiter | null) => {
+    setEditing(w);
+    setFormOpen(true);
   };
 
-  const handleEditWaiter = (item: WaiterItem) => {
-    setEditWaiter(item);
-    setShowModal(true);
-    setValue("name", item.name);
-    setValue("phone", item.phone);
-  };
-
-  const handleAddWaiter = () => {
-    setEditWaiter(null);
-    reset();
-    setShowModal(true);
-  };
-
-  const onSubmit = async (data: z.infer<typeof waiterSchema>) => {
-    if (editWaiter) {
-      updateWaiterAction(editWaiter.id.toString(), data);
-    } else {
-      waiterAction(data);
-    }
-  };
-
-  const rows = (waiterData?.data || []).map((waiter) => ({
-    ...Object.fromEntries(
-      Object.entries(waiter).map(([k, v]) => [
-        k,
-        v === undefined || v === null ? "" : v.toString(),
-      ])
-    ),
-    key: waiter.id?.toString(),
-    id: waiter.id?.toString(),
-  }));
-
-  const columns: ColumnDef[] = [
-    {
-      key: "autoId",
-      label: "#",
-      renderCell: (item) => {
-        const rowIndexOnPage = rows.findIndex((r) => r.id === item.id);
-        if (rowIndexOnPage !== -1) {
-          return (page - 1) * pageSize + rowIndexOnPage + 1;
-        }
-        return item.id?.toString().slice(0, 5) + "...";
-      },
-    },
+  const columns: Column<Waiter>[] = [
     {
       key: "name",
-      label: "Waiter Name",
-      renderCell: (item) => item.name,
+      header: "Waiter",
+      cell: (w) => (
+        <div className="flex items-center gap-3">
+          <Avatar className="size-9">
+            <AvatarFallback className="bg-primary/10 text-primary">
+              {w.name.split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
+          <span className="font-medium">{w.name}</span>
+        </div>
+      ),
     },
     {
       key: "phone",
-      label: "Phone",
-      renderCell: (item) => item.phone,
+      header: "Phone",
+      cell: (w) => (
+        <a href={`tel:${w.phone}`} className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground">
+          <Phone className="size-3.5" />
+          {w.phone}
+        </a>
+      ),
     },
     {
-      key: "createdAt",
-      label: "Created At",
-      renderCell: (item) =>
-        item.createdAt ? new Date(item.createdAt).toLocaleDateString() : "N/A",
+      key: "tables",
+      header: "Tables",
+      cell: (w) => <Badge variant="secondary">{w._count?.table ?? 0}</Badge>,
+    },
+    {
+      key: "joined",
+      header: "Added",
+      className: "hidden md:table-cell",
+      cell: (w) => <span className="text-muted-foreground">{format(new Date(w.createdAt), "MMM d, yyyy")}</span>,
     },
     {
       key: "actions",
-      label: "Actions",
-      renderCell: (item) => (
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            color="primary"
-            variant="flat"
-            onPress={() =>
-              handleEditWaiter({
-                id: item.id,
-                name: item.name,
-                phone: item.phone,
-                createdAt: item.createdAt,
-              })
-            }
-            disabled={isLoadingDelete}
-          >
-            Edit
-          </Button>
-          <Button
-            size="sm"
-            color="danger"
-            variant="flat"
-            onPress={() => handleDeleteWaiter(item.id)}
-            disabled={isLoadingDelete}
-          >
-            {isLoadingDelete ? "Deleting..." : "Delete"}
-          </Button>
-        </div>
+      header: <span className="sr-only">Actions</span>,
+      className: "w-12 text-right",
+      cell: (w) => (
+        <RowActions
+          actions={[
+            { label: "Edit", icon: <Pencil />, onSelect: () => openForm(w) },
+            { label: "Remove", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: () => setDeleting(w) },
+          ]}
+        />
       ),
     },
   ];
 
   return (
-    <div>
-      <div className="mb-4 flex items-center justify-end">
-        <Button color="primary" onPress={handleAddWaiter}>
-          Add Waiter
-        </Button>
-      </div>
-      <CustomTable
-        columns={columns}
-        rows={rows}
-        totalRows={waiterData?.pagination?.totalRecords || 0}
-        page={page}
-        pageSize={pageSize}
-        onPageChange={setPage}
-        onPageSizeChange={setPageSize}
-        searchValue={search}
-        onSearch={setSearch}
-        isLoading={isLoadingWaiters}
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Waiters"
+        description="Your floor staff. Assign them to tables from the Tables page."
+        actions={
+          <Button onClick={() => openForm(null)}>
+            <Plus /> Add waiter
+          </Button>
+        }
       />
-      {/* Custom Modal for Add/Edit Waiter */}
-      {showModal && (
-        <div className="fixed inset-0 backdrop-blur-sm bg-opacity-50 flex justify-center items-center p-4 z-50">
-          <div className="bg-white p-6 rounded-lg shadow-xl w-full max-w-md">
-            <h2 className="text-xl font-semibold mb-4">
-              {editWaiter ? "Edit Waiter" : "Add Waiter"}
-            </h2>
-            <form onSubmit={handleSubmit(onSubmit)}>
-              <div className="flex flex-col gap-4">
-                <input
-                  className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Waiter Name"
-                  {...register("name")}
-                  disabled={isLoadingCreate || isLoadingUpdate}
-                />
-                {errors.name && (
-                  <span className="text-red-500 text-xs">
-                    {errors.name.message}
-                  </span>
-                )}
-                <input
-                  className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Phone"
-                  {...register("phone")}
-                  disabled={isLoadingCreate || isLoadingUpdate}
-                />
-                {errors.phone && (
-                  <span className="text-red-500 text-xs">
-                    {errors.phone.message}
-                  </span>
-                )}
-              </div>
-              <div className="flex justify-end gap-3 mt-6">
-                <Button
-                  variant="ghost"
-                  type="button"
-                  onPress={() => {
-                    setShowModal(false);
-                    setEditWaiter(null);
-                    reset();
-                  }}
-                  disabled={isLoadingCreate || isLoadingUpdate}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  color="primary"
-                  type="submit"
-                  isLoading={editWaiter ? isLoadingUpdate : isLoadingCreate}
-                  disabled={editWaiter ? isLoadingUpdate : isLoadingCreate}
-                >
-                  {(editWaiter ? isLoadingUpdate : isLoadingCreate) ? (
-                    <Loader2 className="h-5 w-5 animate-spin inline mr-2" />
-                  ) : null}
-                  {editWaiter ? "Update" : "Add"}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+
+      <DataTable
+        columns={columns}
+        rows={data?.items}
+        rowKey={(w) => w.id}
+        pagination={data?.pagination}
+        isLoading={isLoading}
+        isFetching={isFetching}
+        searchPlaceholder="Search by name or phone…"
+        emptyTitle="No waiters yet"
+        emptyDescription="Add your staff so you can assign them to tables."
+        {...table}
+      />
+
+      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+        <DialogContent className="sm:max-w-md">
+          {formOpen && <WaiterForm key={editing?.id ?? "new"} waiter={editing} onDone={() => setFormOpen(false)} />}
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title="Remove waiter?"
+        description={`${deleting?.name} will be unassigned from ${deleting?._count?.table ?? 0} table(s) and removed.`}
+        confirmLabel="Remove"
+        loading={remove.isPending}
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+      />
     </div>
   );
 }
 
-export default Page;
+function WaiterForm({ waiter, onDone }: { waiter: Waiter | null; onDone: () => void }) {
+  const form = useForm<WaiterInput>({
+    resolver: zodResolver(waiterSchema),
+    defaultValues: { name: waiter?.name ?? "", phone: waiter?.phone ?? "" },
+  });
+  const save = useApiMutation(
+    (values: WaiterInput) =>
+      waiter ? api.patch(`/api/admin/waiters/${waiter.id}`, values) : api.post("/api/admin/waiters", values),
+    { success: waiter ? "Waiter updated" : "Waiter added", invalidate: [KEY], onSuccess: onDone }
+  );
+  const { errors } = form.formState;
+
+  return (
+    <form onSubmit={form.handleSubmit((v) => save.mutate(v))} className="flex flex-col gap-6">
+      <DialogHeader>
+        <DialogTitle>{waiter ? "Edit waiter" : "New waiter"}</DialogTitle>
+        <DialogDescription>Phone numbers must be unique.</DialogDescription>
+      </DialogHeader>
+      <FieldGroup className="gap-4">
+        <Field data-invalid={!!errors.name}>
+          <FieldLabel htmlFor="name">Full name</FieldLabel>
+          <Input id="name" autoFocus placeholder="e.g. Sara Ali" aria-invalid={!!errors.name} {...form.register("name")} />
+          <FieldError errors={[errors.name]} />
+        </Field>
+        <Field data-invalid={!!errors.phone}>
+          <FieldLabel htmlFor="phone">Phone</FieldLabel>
+          <Input id="phone" type="tel" inputMode="tel" placeholder="09…" aria-invalid={!!errors.phone} {...form.register("phone")} />
+          <FieldError errors={[errors.phone]} />
+        </Field>
+      </FieldGroup>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onDone} disabled={save.isPending}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={save.isPending}>
+          {save.isPending && <Loader2 className="animate-spin" />}
+          {waiter ? "Save changes" : "Add waiter"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}

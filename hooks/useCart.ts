@@ -1,135 +1,71 @@
-import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
+"use client";
 
-// Define the shape of a product. Adjust this to match your actual Product type.
-interface Product {
+import { useEffect, useState } from "react";
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+
+export interface CartProduct {
   id: string;
   name: string;
+  /** Unit price after discount, for display only — the server recalculates. */
   price: number;
   photo?: string;
 }
 
-// The item as it will be stored in the cart, with a quantity.
-export interface CartItem extends Product {
+export interface CartItem extends CartProduct {
   quantity: number;
 }
 
-// Define the state and actions for your cart store.
 interface CartState {
   items: CartItem[];
-  totalItems: number;
-  totalPrice: number;
-  orderIds: string[]; // Array to store created order IDs
-  isHydrated: boolean; // State to track if the store is loaded from localStorage
-  addItem: (item: Product) => void;
-  removeItem: (itemId: string) => void;
-  updateItemQuantity: (itemId: string, quantity: number) => void;
-  clearCart: () => void;
-  addOrderId: (orderId: string) => void; // Action to save a new order ID
+  add: (product: CartProduct) => void;
+  setQuantity: (id: string, quantity: number) => void;
+  remove: (id: string) => void;
+  clear: () => void;
 }
-
-// A helper function to calculate totals to avoid code repetition.
-const calculateTotals = (items: CartItem[]) => {
-  const totalItems = items.reduce((total, item) => total + item.quantity, 0);
-  const totalPrice = items.reduce(
-    (total, item) => total + item.price * item.quantity,
-    0
-  );
-  return { totalItems, totalPrice };
-};
 
 export const useCart = create<CartState>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       items: [],
-      totalItems: 0,
-      totalPrice: 0,
-      orderIds: [],
-      isHydrated: false, // Initialize hydration state to false
-
-      // --- ACTIONS ---
-
-      /**
-       * Adds a product to the cart. If the item already exists, it increases its quantity.
-       */
-      addItem: (product: Product) => {
-        const { items } = get();
-        const existingItem = items.find((item) => item.id === product.id);
-
-        let updatedItems;
-        if (existingItem) {
-          // If item exists, update its quantity
-          updatedItems = items.map((item) =>
-            item.id === product.id
-              ? { ...item, quantity: item.quantity + 1 }
-              : item
-          );
-        } else {
-          // If item is new, add it to the cart
-          updatedItems = [...items, { ...product, quantity: 1 }];
-        }
-
-        const { totalItems, totalPrice } = calculateTotals(updatedItems);
-        set({ items: updatedItems, totalItems, totalPrice });
-      },
-
-      /**
-       * Removes an item completely from the cart.
-       */
-      removeItem: (itemId: string) => {
-        const updatedItems = get().items.filter((item) => item.id !== itemId);
-        const { totalItems, totalPrice } = calculateTotals(updatedItems);
-        set({ items: updatedItems, totalItems, totalPrice });
-      },
-
-      /**
-       * Updates the quantity of a specific item in the cart.
-       * If quantity is 0 or less, the item is removed.
-       */
-      updateItemQuantity: (itemId: string, quantity: number) => {
-        let updatedItems;
-        if (quantity <= 0) {
-          // Remove the item if quantity is zero or less
-          updatedItems = get().items.filter((item) => item.id !== itemId);
-        } else {
-          // Otherwise, update the quantity
-          updatedItems = get().items.map((item) =>
-            item.id === itemId ? { ...item, quantity } : item
-          );
-        }
-
-        const { totalItems, totalPrice } = calculateTotals(updatedItems);
-        set({ items: updatedItems, totalItems, totalPrice });
-      },
-
-      /**
-       * Clears all items from the cart.
-       */
-      clearCart: () => {
-        set({ items: [], totalItems: 0, totalPrice: 0 });
-      },
-
-      /**
-       * Adds a new order ID to the list for tracking.
-       */
-      addOrderId: (orderId: string) => {
-        const { orderIds } = get();
-        // Avoid adding duplicate IDs
-        if (!orderIds.includes(orderId)) {
-          set({ orderIds: [...orderIds, orderId] });
-        }
-      },
+      add: (product) =>
+        set(({ items }) => {
+          const existing = items.find((i) => i.id === product.id);
+          return {
+            items: existing
+              ? items.map((i) => (i.id === product.id ? { ...i, quantity: Math.min(i.quantity + 1, 99) } : i))
+              : [...items, { ...product, quantity: 1 }],
+          };
+        }),
+      setQuantity: (id, quantity) =>
+        set(({ items }) => ({
+          items:
+            quantity <= 0
+              ? items.filter((i) => i.id !== id)
+              : items.map((i) => (i.id === id ? { ...i, quantity: Math.min(quantity, 99) } : i)),
+        })),
+      remove: (id) => set(({ items }) => ({ items: items.filter((i) => i.id !== id) })),
+      clear: () => set({ items: [] }),
     }),
     {
-      name: "digital-menu-cart-storage",
+      name: "digital-menu-cart",
+      version: 2,
       storage: createJSONStorage(() => localStorage),
-      // This function runs once the store has been rehydrated from storage.
-      // We use it to set our isHydrated flag to true.
-      onRehydrateStorage: () => (state) => {
-        if (state) {
-          state.isHydrated = true;
-        }
-      },
+      partialize: (s) => ({ items: s.items }),
+      // Older versions stored a different shape; start fresh instead of crashing.
+      migrate: () => ({ items: [] }),
     }
   )
 );
+
+export const cartTotals = (items: CartItem[]) => ({
+  count: items.reduce((n, i) => n + i.quantity, 0),
+  total: Math.round(items.reduce((sum, i) => sum + i.price * i.quantity, 0) * 100) / 100,
+});
+
+/** True after the first client render, so persisted state doesn't cause hydration mismatches. */
+export function useHydrated() {
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return hydrated;
+}

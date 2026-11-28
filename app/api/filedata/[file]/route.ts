@@ -1,92 +1,47 @@
-import fs from "fs";
+import fs from "fs/promises";
 import path from "path";
-import { promisify } from "util";
+import { UPLOAD_DIR } from "@/lib/api/upload";
 
-const readFileAsync = promisify(fs.readFile);
-const statAsync = promisify(fs.stat);
+const MIME_TYPES: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+};
 
-const FILE_STORAGE_PATH = path.resolve(process.cwd(), "filedata");
+const json = (message: string, status: number) =>
+  Response.json({ error: { message } }, { status });
 
-function getMimeType(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  switch (ext) {
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg";
-    case ".png":
-      return "image/png";
-    case ".gif":
-      return "image/gif";
-    case ".webp":
-      return "image/webp";
-    case ".pdf":
-      return "application/pdf";
-    case ".txt":
-      return "text/plain";
-    default:
-      return "application/octet-stream";
-  }
-}
-
+/** GET /api/filedata/:file — serves uploaded images from /filedata */
 export async function GET(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ file: string }> }
 ) {
-  const filename = (await params).file;
-  // console.log(filename);
-  // return Response.json({ ak: "ak" });
-
-  if (!filename) {
-    return new Response(JSON.stringify({ error: "Filename is required" }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
+  const filename = decodeURIComponent((await params).file ?? "");
+  if (!filename || filename !== path.basename(filename) || filename.includes("..")) {
+    return json("Invalid filename", 400);
   }
 
-  if (filename.includes("..") || filename.includes("/")) {
-    return new Response(JSON.stringify({ error: "Invalid filename" }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
-  const filePath = path.join(FILE_STORAGE_PATH, filename);
+  // Older uploads were stored without a reliable extension; default to JPEG.
+  const mime = MIME_TYPES[path.extname(filename).toLowerCase()] ?? "image/jpeg";
 
   try {
-    const stats = await statAsync(filePath);
-    if (!stats.isFile()) {
-      return new Response(JSON.stringify({ error: "Not a file" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
-    const fileBuffer = await readFileAsync(filePath);
-    const mimeType = getMimeType(filePath);
-
-    return new Response(fileBuffer, {
-      status: 200,
+    const buffer = await fs.readFile(path.join(UPLOAD_DIR, filename));
+    return new Response(new Uint8Array(buffer), {
       headers: {
-        "Content-Type": mimeType,
-        "Content-Length": stats.size.toString(),
+        "Content-Type": mime,
+        "Content-Length": buffer.length.toString(),
+        // Filenames are random UUIDs and never reused, so they can be cached forever.
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (error) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      Object.prototype.hasOwnProperty.call(error, "code") &&
-      (error as { code?: string }).code === "ENOENT"
-    ) {
-      return new Response(JSON.stringify({ error: "File not found" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json" },
-      });
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return json("File not found", 404);
     }
     console.error("Error serving file:", error);
-    return new Response(JSON.stringify({ error: "Internal server error" }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
+    return json("Internal server error", 500);
   }
 }

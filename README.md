@@ -1,36 +1,95 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Digital Menu
 
-## Getting Started
+QR-code restaurant menu. Guests scan the code on their table, browse the menu and place orders from their phone; staff manage the menu and confirm orders from an admin console with real-time updates.
 
-First, run the development server:
+**Stack:** Next.js 15 (App Router) · REST API route handlers · Prisma + MySQL · Auth.js (credentials) · Socket.IO · TanStack Query · shadcn/ui + Tailwind CSS v4 · Web Push
+
+## Getting started
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npx prisma migrate deploy     # or: npx prisma migrate dev
+npm run db:seed               # optional demo data
+npm run dev                   # http://localhost:5000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Scripts
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Custom server (`server.ts`) with Next.js + Socket.IO in development |
+| `npm run build` | Production build |
+| `npm start` | Custom server in production (run `build` first) |
+| `npm run dev:next` | Plain `next dev` (no Socket.IO, so no real-time updates) |
+| `npm run typecheck` / `npm run lint` | Static checks |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Environment variables (`.env`)
 
-## Learn More
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | MySQL connection string |
+| `AUTH_SECRET` | Auth.js secret (`npx auth secret`) |
+| `DOMAIN_NAME` | Public origin, e.g. `https://scanmenu.website`. Used for table QR links and to validate scanned codes |
+| `HOSTNAME` / `PORT` | Where the custom server listens (default `localhost:5000`) |
+| `NEXT_PUBLIC_SOCKET_URL` | Optional Socket.IO URL. Leave empty to use the same origin |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Web Push keys (`npx web-push generate-vapid-keys`). Push is disabled if they are missing |
+| `VAPID_SUBJECT` | Optional `mailto:` contact for Web Push |
 
-To learn more about Next.js, take a look at the following resources:
+## Architecture
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```
+app/
+  api/                 REST API (route handlers): thin, validate → authorize → call a service
+  [lang]/(admin)/      Admin console (dashboard, orders, products, categories, promotions, tables, waiters)
+  [lang]/(customer)/   Guest menu for a table: /[lang]/[passcode]/[tableId]/home
+  [lang]/(guest)/      Landing, scan, sign-in, about
+lib/
+  services/            Business logic (Prisma). The only place that touches the database
+  api/                 HTTP helpers: response envelope, error mapping, guards, uploads
+  zodSchema.ts         Validation schemas shared by the API and the forms
+  realtime.ts          Emits Socket.IO events from route handlers
+components/ui/         shadcn/ui components
+server.ts              Custom server: Next.js + Socket.IO (push-only channel)
+middleware.ts          Protects admin pages, issues the anonymous guest cookie
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- **All reads and writes go through the REST API.** Socket.IO is used only to push events to browsers (`order:created` to admins, `order:updated` to the guest and admins).
+- **Admins** are identified on the socket from their Auth.js session cookie. **Guests** are identified by the `guest_session_id` cookie set in middleware, which ties their orders, push subscription and live updates to one device.
+- **Prices are computed on the server** from the database, with discounts applied. The client only sends product ids and quantities.
 
-## Deploy on Vercel
+## API reference
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Every response uses the same envelope: `{ "data": ... }` on success or `{ "error": { "message", "details?" } }` on failure. Status codes: `401`/`403` for auth problems, `404` when a record is missing, `409` for conflicts (duplicates, records still in use, an order already handled), `422` for validation errors.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Admin (requires an admin session)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/admin/dashboard` | Stats, 7-day revenue, best sellers, recent orders |
+| GET | `/api/admin/orders?page&pageSize&search&status` | `status` = `pending` / `confirmed` / `rejected` |
+| GET | `/api/admin/orders/:id` | Order with items |
+| POST | `/api/admin/orders/:id/confirm` · `/reject` | Notifies the guest (socket, push and in-app) |
+| GET, POST | `/api/admin/categories` | `?options=true` returns an id/name list. POST is multipart: `cname`, `photo?` |
+| PATCH, DELETE | `/api/admin/categories/:id` | Multipart. The existing photo is kept unless a new one is sent |
+| GET, POST | `/api/admin/products` | Multipart: `name, description?, price, discount, quantity, isAvailable, isFeatured, categoryId, photo` |
+| GET, PATCH, DELETE | `/api/admin/products/:id` | |
+| GET, POST | `/api/admin/promotions` | Multipart: `title, description?, photo, notify?` |
+| PATCH, DELETE | `/api/admin/promotions/:id` | |
+| GET, POST | `/api/admin/tables` | JSON: `{ name, tNumber, roomNumber?, waiterId? }` |
+| PATCH, DELETE | `/api/admin/tables/:id` | |
+| GET | `/api/admin/tables/:id/qrcode` | `{ url }` encoded in the table's QR code |
+| GET, POST | `/api/admin/waiters` | `?options=true` returns an id/name list. JSON: `{ name, phone }` |
+| PATCH, DELETE | `/api/admin/waiters/:id` | Deleting a waiter unassigns their tables |
+| GET, PATCH | `/api/admin/notifications` | PATCH body: `{ ids: [...] }` or `{ all: true }` |
+
+### Public / guest
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/menu` | Promotions, categories and available products |
+| POST | `/api/orders` | `{ passcode, tableId, items: [{ productId, quantity }] }` |
+| GET | `/api/orders` | Orders placed from this device (guest cookie) |
+| POST | `/api/scan` | `{ url }` returns `{ redirectUrl }`. Validates the QR code and blocks moving tables while an order is pending |
+| GET, PATCH | `/api/tables/:tid/notifications` | Header `x-table-passcode` |
+| POST, DELETE | `/api/push/subscribe` | Body: a `PushSubscription` JSON |
+| GET | `/api/filedata/:file` | Uploaded images |

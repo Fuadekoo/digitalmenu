@@ -1,75 +1,116 @@
 import { z } from "zod";
 
+/** Accepts real booleans as well as "true"/"false" strings from form data. */
+const formBoolean = z
+  .union([z.boolean(), z.enum(["true", "false", "on", "off"])])
+  .transform((v) => v === true || v === "true" || v === "on");
+
+const optionalText = z
+  .string()
+  .trim()
+  .optional()
+  .transform((v) => (v ? v : undefined));
+
+// ---------- Auth ----------
 export const loginSchema = z.object({
-  phone: z.string().min(9, "phone number is too short"),
-  password: z.string().min(8, "Password must be at least 8 characters long"),
+  phone: z.string().trim().min(9, "Phone number is too short"),
+  password: z.string().min(8, "Password must be at least 8 characters"),
 });
-export type LoginType = z.infer<typeof loginSchema>;
+export type LoginInput = z.infer<typeof loginSchema>;
 
+// ---------- Query params ----------
+export const listQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(10),
+  search: z.string().trim().optional(),
+});
+export type ListQuery = z.infer<typeof listQuerySchema>;
+
+// ---------- Category ----------
 export const categorySchema = z.object({
-  cname: z.string().min(1, "Category name is required"),
-  photo: z.string().optional(),
+  cname: z.string().trim().min(1, "Category name is required").max(80),
 });
-export type CategoryType = z.infer<typeof categorySchema>;
+export type CategoryInput = z.infer<typeof categorySchema>;
 
-export const tableSchema = z.object({
-  name: z.string().min(1, "Table name is required"),
-  tNumber: z.coerce.number().min(1, "Table number must be at least 1"),
-  roomNumber: z.string().optional(),
-  waiterId: z.string().optional(), // Optional, can be null
-});
-export type TableType = z.infer<typeof tableSchema>;
-
-export const waiterSchema = z.object({
-  name: z.string().min(1, "Waiter name is required"),
-  phone: z.string().min(9, "Phone number is too short"),
-});
-
-export const feedbackSchema = z.object({
-  clientName: z.string().min(1, "Client name is required"),
-  phone: z.string().optional(),
-  message: z.string().min(1, "Message is required"),
-  rate: z.coerce.number().min(1).max(5),
-});
-export type FeedbackType = z.infer<typeof feedbackSchema>;
-
+// ---------- Product ----------
 export const productSchema = z.object({
-  name: z.string().min(1, "Product name is required"),
-  description: z.string().optional(),
-  photo: z.string().min(1, "Photo is required"),
-  price: z.number().min(0, "Product price must be positive"),
-  discount: z.number().optional(),
-  quantity: z.number().min(0, "Quantity must be at least 0"),
-  isAvailable: z.boolean(),
-  isFeatured: z.boolean(),
-  categoryId: z.string().min(1, "Category ID is required"),
+  name: z.string().trim().min(1, "Product name is required").max(120),
+  description: optionalText,
+  price: z.coerce.number().min(0, "Price must be 0 or more"),
+  discount: z.coerce
+    .number()
+    .min(0, "Discount must be 0 or more")
+    .max(100, "Discount cannot exceed 100%")
+    .default(0),
+  quantity: z.coerce.number().int().min(0, "Quantity must be 0 or more"),
+  isAvailable: formBoolean.default(true),
+  isFeatured: formBoolean.default(false),
+  categoryId: z.string().min(1, "Category is required"),
 });
-export type ProductType = z.infer<typeof productSchema>;
+export type ProductInput = z.infer<typeof productSchema>;
 
-export const orderItemSchema = z.object({
-  productId: z.string().min(1, "Product ID is required"),
-  quantity: z.coerce.number().min(1, "Quantity must be at least 1"),
-  price: z.coerce.number().min(0, "Price must be positive"),
+// ---------- Table ----------
+export const tableSchema = z.object({
+  name: z.string().trim().min(1, "Table name is required").max(60),
+  tNumber: z.coerce.number().int().min(1, "Table number must be at least 1"),
+  roomNumber: optionalText,
+  waiterId: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v : null)),
 });
-export type OrderItemType = z.infer<typeof orderItemSchema>;
+export type TableInput = z.infer<typeof tableSchema>;
 
-export const orderSchema = z.object({
-  tableId: z.string().min(1, "Table ID is required").optional(),
-  totalPrice: z.coerce.number().min(0, "Total price must be positive"),
-  location: z.string().optional(),
-  phone: z.string().optional(),
-  clientName: z.string().optional(),
-  status: z.string().optional().default("pending"),
-  orderItems: z
-    .array(orderItemSchema)
-    .min(1, "At least one order item is required"),
-  createdBy: z.string().min(1, "CreatedBy is required"),
+// ---------- Waiter ----------
+export const waiterSchema = z.object({
+  name: z.string().trim().min(1, "Waiter name is required").max(80),
+  phone: z.string().trim().min(9, "Phone number is too short").max(20),
 });
-export type OrderType = z.infer<typeof orderSchema>;
+export type WaiterInput = z.infer<typeof waiterSchema>;
 
+// ---------- Promotion ----------
 export const promotionSchema = z.object({
-  title: z.string().min(1, "Title is required"),
-  description: z.string().optional(),
-  photo: z.string().min(1, "Photo is required"),
+  title: z.string().trim().min(1, "Title is required").max(120),
+  description: optionalText,
+  notify: formBoolean.default(false),
 });
-export type PromotionType = z.infer<typeof promotionSchema>;
+export type PromotionInput = z.infer<typeof promotionSchema>;
+
+// ---------- Orders ----------
+export const createOrderSchema = z.object({
+  passcode: z.string().min(1),
+  tableId: z.string().min(1, "Table is required"),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().min(1),
+        quantity: z.coerce.number().int().min(1).max(99),
+      })
+    )
+    .min(1, "Your cart is empty"),
+});
+export type CreateOrderInput = z.infer<typeof createOrderSchema>;
+
+export const orderListQuerySchema = listQuerySchema.extend({
+  status: z.enum(["pending", "confirmed", "rejected"]).optional(),
+});
+
+// ---------- Notifications ----------
+export const markReadSchema = z.union([
+  z.object({ ids: z.array(z.string().min(1)).min(1) }),
+  z.object({ all: z.literal(true) }),
+]);
+
+// ---------- Customer ----------
+export const scanSchema = z.object({
+  url: z.string().min(1, "QR code is empty"),
+});
+
+export const pushSubscriptionSchema = z.object({
+  endpoint: z.string().url(),
+  keys: z.object({
+    auth: z.string().min(1),
+    p256dh: z.string().min(1),
+  }),
+});

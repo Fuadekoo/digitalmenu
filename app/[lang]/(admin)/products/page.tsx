@@ -1,544 +1,324 @@
 "use client";
-import React, { useState } from "react";
-import useAction from "@/hooks/useActions";
-import {
-  getProducts,
-  deleteProduct,
-  createProduct,
-  updateProduct,
-} from "@/actions/admin/product";
-import { getCategory } from "@/actions/admin/category";
-import CustomTable from "@/components/custom-table";
-import { Button } from "@heroui/react";
-import { addToast } from "@heroui/toast";
-import { z } from "zod";
-import { productSchema } from "@/lib/zodSchema";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2 } from "lucide-react";
-import { RadioGroup, Radio } from "@heroui/react";
-import { Input } from "@heroui/input"; // Import Input component
+
+import { useState } from "react";
 import Image from "next/image";
+import { Controller, useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import type { z } from "zod";
+import { Loader2, Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DataTable, useTableState, type Column } from "@/components/data-table";
+import { ImageUpload } from "@/components/image-upload";
+import { PageHeader } from "@/components/page-header";
+import { RowActions } from "@/components/row-actions";
+import { useApiMutation, useOptions, usePaginatedList } from "@/hooks/use-api";
+import { api, toFormData } from "@/lib/api-client";
+import { CURRENCY, discountedPrice, fileUrl, formatPrice } from "@/lib/utils";
+import { productSchema, type ProductInput } from "@/lib/zodSchema";
+import type { Product } from "@/lib/types";
 
-interface ProductItem {
-  id: string | number;
-  key?: string | number;
-  name: string;
-  description: string;
-  photo: string;
-  price: number;
-  discount?: number; // Optional discount field
-  quantity: number;
-  isAvailable: boolean;
-  isFeatured: boolean;
-  categoryId: string;
-  createdAt?: string;
-}
+const KEY = "products";
 
-interface CategoryItem {
-  id: string | number;
-  cname: string;
-}
+export default function ProductsPage() {
+  const table = useTableState();
+  const { data, isLoading, isFetching } = usePaginatedList<Product>(KEY, "/api/admin/products", table.params);
 
-interface ColumnDef {
-  key: string;
-  label: string;
-  renderCell?: (item: Record<string, string>) => React.ReactNode;
-}
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [deleting, setDeleting] = useState<Product | null>(null);
 
-function Page() {
-  const [showModal, setShowModal] = useState(false);
-  const [editProduct, setEditProduct] = useState<ProductItem | null>(null);
-  const [photoValue, setPhotoValue] = useState<string | null>(null); // Base64 or URL
-  const [isConvertingImage, setIsConvertingImage] = useState(false); // Loading state
-
-  const {
-    handleSubmit,
-    register,
-    reset,
-    setValue,
-    watch,
-    formState: { errors, isValid }, // Added isValid
-  } = useForm<z.infer<typeof productSchema>>({
-    resolver: zodResolver(productSchema),
-    mode: "onChange", // Validate on change
+  const remove = useApiMutation((id: string) => api.delete(`/api/admin/products/${id}`), {
+    success: "Product deleted",
+    invalidate: [KEY],
+    onSuccess: () => setDeleting(null),
   });
 
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-
-  const [productData, refreshProducts, isLoadingProducts] = useAction(
-    getProducts,
-    [true, () => {}],
-    search,
-    page,
-    pageSize
-  );
-
-  const [categoryData, , isLoadingCategories] = useAction(getCategory, [
-    true,
-    () => {},
-  ]);
-
-  const [, executeDeleteProduct, isLoadingDelete] = useAction(deleteProduct, [
-    ,
-    (response) => {
-      if (response) {
-        addToast({
-          title: "Success",
-          description: response?.message || "Product deleted.",
-        });
-        refreshProducts();
-      } else {
-        addToast({
-          title: "Error",
-          description: response || "Failed to delete product.",
-        });
-      }
-    },
-  ]);
-
-  const [, productAction, isLoadingCreate] = useAction(createProduct, [
-    ,
-    (response) => {
-      if (response) {
-        addToast({
-          title: "Success",
-          description: response?.message || "Product created.",
-        });
-        setShowModal(false);
-        reset();
-        refreshProducts();
-        setPhotoValue(null); // Clear preview
-      } else {
-        addToast({
-          title: "Error",
-          description: response || "Failed to create product.",
-        });
-      }
-    },
-  ]);
-
-  const [, updateProductAction, isLoadingUpdate] = useAction(updateProduct, [
-    ,
-    (response) => {
-      if (response) {
-        addToast({
-          title: "Success",
-          description: response?.message || "Product updated.",
-        });
-        setShowModal(false);
-        setEditProduct(null);
-        reset();
-        refreshProducts();
-        setPhotoValue(null); // Clear preview
-      } else {
-        addToast({
-          title: "Error",
-          description: response || "Failed to update product.",
-        });
-      }
-    },
-  ]);
-
-  const handleDeleteProduct = async (id: string | number) => {
-    if (window.confirm("Are you sure you want to delete this product?")) {
-      await executeDeleteProduct(id.toString());
-    }
+  const openForm = (product: Product | null) => {
+    setEditing(product);
+    setFormOpen(true);
   };
 
-  const handleEditProduct = (item: ProductItem) => {
-    setEditProduct(item);
-    setShowModal(true);
-    setValue("name", item.name);
-    setValue("description", item.description);
-    setValue("photo", item.photo); // Set existing photo URL or base64
-    setValue("price", item.price);
-    setValue("discount", item.discount || 0); // Set discount, default to 0 if not provided
-    setValue("quantity", item.quantity);
-    setValue("isAvailable", item.isAvailable);
-    setValue("isFeatured", item.isFeatured);
-    setValue("categoryId", item.categoryId);
-    setPhotoValue(item.photo); // Set preview to existing URL or base64
-  };
-
-  const handleAddProduct = () => {
-    setEditProduct(null);
-    reset();
-    setShowModal(true);
-    setPhotoValue(null); // Clear preview
-  };
-
-  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      setIsConvertingImage(true);
-      setValue("photo", "", { shouldValidate: false }); // Clear previous photo immediately
-      setPhotoValue(null); // Clear preview
-
-      try {
-        const fileBuffer = await file.arrayBuffer();
-        const base64String = Buffer.from(fileBuffer).toString("base64");
-        // The backend expects a raw base64 string.
-        // If it expected a data URL, you'd prepend `data:${file.type};base64,`
-        setValue("photo", base64String, { shouldValidate: true });
-        setPhotoValue(`data:image/jpeg;base64,${base64String}`); // Set preview
-      } catch (error) {
-        console.error("Error converting file to base64:", error);
-        addToast({
-          title: "Image Error",
-          description: "Could not process the file.",
-        });
-        setValue("photo", "", { shouldValidate: true }); // Clear on error
-        setPhotoValue(null); // Clear preview
-      } finally {
-        setIsConvertingImage(false);
-      }
-    } else {
-      setValue("photo", "", { shouldValidate: true }); // Clear if no file selected
-      setPhotoValue(null); // Clear preview
-    }
-  };
-
-  const onSubmit = async (data: z.infer<typeof productSchema>) => {
-    if (editProduct) {
-      updateProductAction(editProduct.id.toString(), data);
-    } else {
-      productAction(data);
-    }
-  };
-
-  const rows = (productData?.data || []).map((product) => ({
-    ...Object.fromEntries(
-      Object.entries(product).map(([k, v]) => [
-        k,
-        v === undefined || v === null ? "" : v.toString(),
-      ])
-    ),
-    key: product.id?.toString(),
-    id: product.id?.toString(),
-  }));
-
-  const columns: ColumnDef[] = [
+  const columns: Column<Product>[] = [
     {
-      key: "autoId",
-      label: "#",
-      renderCell: (item) => {
-        const rowIndexOnPage = rows.findIndex((r) => r.id === item.id);
-        if (rowIndexOnPage !== -1) {
-          return (page - 1) * pageSize + rowIndexOnPage + 1;
-        }
-        return item.id?.toString().slice(0, 5) + "...";
-      },
+      key: "product",
+      header: "Product",
+      cell: (p) => (
+        <div className="flex items-center gap-3">
+          <div className="relative size-11 shrink-0 overflow-hidden rounded-lg border bg-muted">
+            <Image src={fileUrl(p.photo)} alt="" fill sizes="44px" className="object-cover" />
+          </div>
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 font-medium">
+              <span className="truncate">{p.name}</span>
+              {p.isFeatured && <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Featured" />}
+            </p>
+            <p className="max-w-[260px] truncate text-xs text-muted-foreground">{p.description || "No description"}</p>
+          </div>
+        </div>
+      ),
     },
     {
-      key: "name",
-      label: "Name",
-      renderCell: (item) => item.name,
+      key: "category",
+      header: "Category",
+      className: "hidden lg:table-cell",
+      cell: (p) => <Badge variant="outline">{p.category?.cname ?? "—"}</Badge>,
     },
-    {
-      key: "description",
-      label: "Description",
-      renderCell: (item) => item.description,
-    },
-    { key: "photo", label: "Proof" },
     {
       key: "price",
-      label: "Price",
-      renderCell: (item) => <span>${item.price}</span>,
-    },
-    {
-      key: "quantity",
-      label: "Quantity",
-      renderCell: (item) => item.quantity,
-    },
-    {
-      key: "isAvailable",
-      label: "Available",
-      renderCell: (item) =>
-        item.isAvailable ? (
-          <span className="text-green-600 font-semibold">Yes</span>
+      header: "Price",
+      cell: (p) =>
+        p.discount > 0 ? (
+          <div className="tabular-nums">
+            <p className="font-medium">{formatPrice(discountedPrice(p.price, p.discount))}</p>
+            <p className="text-xs text-muted-foreground">
+              <span className="line-through">{formatPrice(p.price)}</span> · −{p.discount}%
+            </p>
+          </div>
         ) : (
-          <span className="text-red-600 font-semibold">No</span>
+          <span className="font-medium tabular-nums">{formatPrice(p.price)}</span>
         ),
     },
     {
-      key: "isFeatured",
-      label: "Featured",
-      renderCell: (item) =>
-        item.isFeatured ? (
-          <span className="text-yellow-600 font-semibold">Yes</span>
+      key: "stock",
+      header: "Stock",
+      className: "hidden md:table-cell",
+      cell: (p) => <span className="tabular-nums">{p.quantity}</span>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      cell: (p) =>
+        p.isAvailable ? (
+          <Badge variant="secondary" className="bg-success/15 text-emerald-700 dark:text-emerald-300">Available</Badge>
         ) : (
-          <span className="text-gray-400 font-semibold">No</span>
+          <Badge variant="secondary">Hidden</Badge>
         ),
-    },
-    {
-      key: "categoryId",
-      label: "Category",
-      renderCell: (item) => {
-        const cat = categoryData?.data?.find(
-          (c: CategoryItem) => c.id === item.categoryId
-        );
-        return cat ? cat.cname : item.categoryId;
-      },
-    },
-    {
-      key: "createdAt",
-      label: "Created At",
-      renderCell: (item) =>
-        item.createdAt ? new Date(item.createdAt).toLocaleDateString() : "N/A",
     },
     {
       key: "actions",
-      label: "Actions",
-      renderCell: (item) => (
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            color="primary"
-            variant="flat"
-            onPress={() =>
-              handleEditProduct({
-                id: item.id,
-                name: item.name,
-                description: item.description,
-                photo: item.photo,
-                price: Number(item.price),
-                quantity: Number(item.quantity),
-                isAvailable: String(item.isAvailable) === "true",
-                isFeatured: String(item.isFeatured) === "true",
-                categoryId: item.categoryId,
-                createdAt: item.createdAt,
-              })
-            }
-            disabled={isLoadingDelete}
-          >
-            Edit
-          </Button>
-          <Button
-            size="sm"
-            color="danger"
-            variant="flat"
-            onPress={() => handleDeleteProduct(item.id)}
-            disabled={isLoadingDelete}
-          >
-            {isLoadingDelete ? "Deleting..." : "Delete"}
-          </Button>
-        </div>
+      header: <span className="sr-only">Actions</span>,
+      className: "w-12 text-right",
+      cell: (p) => (
+        <RowActions
+          actions={[
+            { label: "Edit", icon: <Pencil />, onSelect: () => openForm(p) },
+            { label: "Delete", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: () => setDeleting(p) },
+          ]}
+        />
       ),
     },
   ];
 
   return (
-    <div className="overflow-hidden">
-      <div className="overflow-y-auto mb-4 flex items-center justify-end">
-        <Button color="primary" onPress={handleAddProduct}>
-          Add Product
-        </Button>
-      </div>
-      <CustomTable
-        columns={columns}
-        rows={rows}
-        totalRows={productData?.pagination?.totalRecords || 0}
-        page={page}
-        pageSize={pageSize}
-        onPageChange={setPage}
-        onPageSizeChange={setPageSize}
-        searchValue={search}
-        onSearch={setSearch}
-        isLoading={isLoadingProducts}
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Products"
+        description="Everything guests can order from your menu."
+        actions={
+          <Button onClick={() => openForm(null)}>
+            <Plus /> Add product
+          </Button>
+        }
       />
-      {/* Custom Modal for Add/Edit Product */}
-      {showModal && (
-        <div className="fixed inset-0 backdrop-blur-sm bg-opacity-50 flex justify-center items-center p-4 z-50 overflow-">
-          <div className="bg-white p-6 rounded-lg shadow-xl w-full max-w-md h-auto max-h-[90vh] overflow-y-auto">
-            <h2 className="text-xl font-semibold mb-4">
-              {editProduct ? "Edit Product" : "Add Product"}
-            </h2>
-            <form onSubmit={handleSubmit(onSubmit)}>
-              <div className="flex flex-col gap-4">
-                <Input
-                  placeholder="Name"
-                  {...register("name")}
-                  disabled={isLoadingCreate || isLoadingUpdate}
-                />
-                {errors.name && (
-                  <span className="text-red-500 text-xs">
-                    {errors.name.message}
-                  </span>
-                )}
-                <textarea
-                  placeholder="Description"
-                  {...register("description")}
-                  disabled={isLoadingCreate || isLoadingUpdate}
-                />
-                {errors.description && (
-                  <span className="text-red-500 text-xs">
-                    {errors.description.message}
-                  </span>
-                )}
 
-                <div>
-                  <label className="block mb-1 text-sm font-medium text-gray-700">
-                    Upload Product Image
-                  </label>
-                  <Input
-                    type="file"
-                    accept="image/*"
-                    {...register("photo", { onChange: handleImageChange })}
-                    className="w-full text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-green-50 file:text-green-700 hover:file:bg-green-100"
-                    disabled={isConvertingImage}
-                  />
-                  {isConvertingImage && (
-                    <div className="flex items-center text-xs text-gray-500 mt-1">
-                      <Loader2 className="h-4 w-4 animate-spin mr-1" />
-                      Processing image...
-                    </div>
-                  )}
-                  {errors.photo && (
-                    <p className="text-red-500 text-sm mt-1">
-                      {errors.photo.message as string}
-                    </p>
-                  )}
-                </div>
+      <DataTable
+        columns={columns}
+        rows={data?.items}
+        rowKey={(p) => p.id}
+        pagination={data?.pagination}
+        isLoading={isLoading}
+        isFetching={isFetching}
+        searchPlaceholder="Search products…"
+        emptyTitle="No products yet"
+        emptyDescription="Add your first dish or drink to start taking orders."
+        {...table}
+      />
 
-                {photoValue &&
-                  typeof photoValue === "string" &&
-                  !isConvertingImage && (
-                    <div className="mt-2 border rounded-md p-2">
-                      <span className="text-xs text-gray-500 block text-center mb-1">
-                        Preview
-                      </span>
-                      <Image
-                        src={photoValue}
-                        alt="Product preview"
-                        className="max-h-40 rounded mx-auto"
-                        width={160}
-                        height={160}
-                        style={{ objectFit: "contain" }}
-                        unoptimized
-                      />
-                    </div>
-                  )}
+      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+        <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+          {formOpen && <ProductForm key={editing?.id ?? "new"} product={editing} onDone={() => setFormOpen(false)} />}
+        </DialogContent>
+      </Dialog>
 
-                <Input
-                  placeholder="Price"
-                  type="number"
-                  step="0.01"
-                  {...register("price", { valueAsNumber: true })}
-                  disabled={isLoadingCreate || isLoadingUpdate}
-                />
-                {errors.price && (
-                  <span className="text-red-500 text-xs">
-                    {errors.price.message}
-                  </span>
-                )}
-
-                <Input
-                  placeholder="Discount"
-                  type="number"
-                  step="0.01"
-                  {...register("discount", { valueAsNumber: true })}
-                  disabled={isLoadingCreate || isLoadingUpdate}
-                />
-                {errors.discount && (
-                  <span className="text-red-500 text-xs">
-                    {errors.discount.message}
-                  </span>
-                )}
-                <Input
-                  placeholder="Quantity"
-                  type="number"
-                  {...register("quantity", { valueAsNumber: true })}
-                  disabled={isLoadingCreate || isLoadingUpdate}
-                />
-                {errors.quantity && (
-                  <span className="text-red-500 text-xs">
-                    {errors.quantity.message}
-                  </span>
-                )}
-                <RadioGroup
-                  label="Select product status"
-                  orientation="horizontal"
-                  value={
-                    watch("isAvailable")
-                      ? "available"
-                      : watch("isFeatured")
-                      ? "featured"
-                      : ""
-                  }
-                  onValueChange={(val) => {
-                    setValue("isAvailable", val === "available", {
-                      shouldValidate: true,
-                    });
-                    setValue("isFeatured", val === "featured", {
-                      shouldValidate: true,
-                    });
-                  }}
-                  // disabled={isLoadingCreate || isLoadingUpdate}
-                >
-                  <Radio value="available">Available</Radio>
-                  <Radio value="featured">Featured</Radio>
-                </RadioGroup>
-                <select
-                  className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  {...register("categoryId")}
-                  disabled={
-                    isLoadingCreate || isLoadingUpdate || isLoadingCategories
-                  }
-                  defaultValue={watch("categoryId") || ""}
-                >
-                  <option value="">Select Category</option>
-                  {categoryData?.data?.map((cat: CategoryItem) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.cname}
-                    </option>
-                  ))}
-                </select>
-                {errors.categoryId && (
-                  <span className="text-red-500 text-xs">
-                    {errors.categoryId.message}
-                  </span>
-                )}
-              </div>
-              <div className="flex justify-end gap-3 mt-6">
-                <Button
-                  variant="ghost"
-                  type="button"
-                  onPress={() => {
-                    setShowModal(false);
-                    setEditProduct(null);
-                    reset();
-                    setPhotoValue(null); // Clear preview
-                  }}
-                  disabled={isLoadingCreate || isLoadingUpdate}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  color="primary"
-                  type="submit"
-                  isLoading={editProduct ? isLoadingUpdate : isLoadingCreate}
-                  disabled={
-                    !isValid ||
-                    (editProduct ? isLoadingUpdate : isLoadingCreate) ||
-                    isConvertingImage
-                  }
-                >
-                  {(editProduct ? isLoadingUpdate : isLoadingCreate) ||
-                  isConvertingImage ? (
-                    <Loader2 className="h-5 w-5 animate-spin inline mr-2" />
-                  ) : null}
-                  {editProduct ? "Update" : "Add"}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title="Delete product?"
+        description={`"${deleting?.name}" will be removed from the menu. Products that appear in past orders cannot be deleted — hide them instead.`}
+        loading={remove.isPending}
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+      />
     </div>
   );
 }
 
-export default Page;
+type ProductFormValues = z.input<typeof productSchema>;
+
+function ProductForm({ product, onDone }: { product: Product | null; onDone: () => void }) {
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const categories = useOptions<{ id: string; cname: string }>("categories", "/api/admin/categories");
+
+  const form = useForm<ProductFormValues, unknown, ProductInput>({
+    resolver: zodResolver(productSchema),
+    defaultValues: {
+      name: product?.name ?? "",
+      description: product?.description ?? "",
+      price: product?.price ?? ("" as unknown as number),
+      discount: product?.discount ?? 0,
+      quantity: product?.quantity ?? 0,
+      isAvailable: product?.isAvailable ?? true,
+      isFeatured: product?.isFeatured ?? false,
+      categoryId: product?.categoryId ?? "",
+    },
+  });
+
+  const save = useApiMutation(
+    (values: ProductInput) => {
+      const body = toFormData(values, { photo });
+      return product ? api.patch(`/api/admin/products/${product.id}`, body) : api.post("/api/admin/products", body);
+    },
+    { success: product ? "Product updated" : "Product created", invalidate: [KEY], onSuccess: onDone }
+  );
+
+  const onSubmit = form.handleSubmit((values) => {
+    if (!product && !photo) {
+      setPhotoError("A product photo is required");
+      return;
+    }
+    save.mutate(values);
+  });
+
+  const { errors } = form.formState;
+
+  return (
+    <form onSubmit={onSubmit} className="flex flex-col gap-6">
+      <DialogHeader>
+        <DialogTitle>{product ? "Edit product" : "New product"}</DialogTitle>
+        <DialogDescription>Prices are in {CURRENCY}. The discount is applied automatically on the menu and at checkout.</DialogDescription>
+      </DialogHeader>
+
+      <div className="grid gap-6 md:grid-cols-[1fr_1.2fr]">
+        <Field data-invalid={!!photoError}>
+          <FieldLabel>Photo</FieldLabel>
+          <ImageUpload
+            value={photo}
+            onChange={(f) => {
+              setPhoto(f);
+              setPhotoError(null);
+            }}
+            currentUrl={product?.photo ? fileUrl(product.photo) : null}
+            invalid={!!photoError}
+            disabled={save.isPending}
+          />
+          {photoError && <FieldError>{photoError}</FieldError>}
+        </Field>
+
+        <FieldGroup className="gap-4">
+          <Field data-invalid={!!errors.name}>
+            <FieldLabel htmlFor="name">Name</FieldLabel>
+            <Input id="name" placeholder="e.g. Margherita pizza" aria-invalid={!!errors.name} {...form.register("name")} />
+            <FieldError errors={[errors.name]} />
+          </Field>
+
+          <Field data-invalid={!!errors.categoryId}>
+            <FieldLabel>Category</FieldLabel>
+            <Controller
+              control={form.control}
+              name="categoryId"
+              render={({ field }) => (
+                <Select value={field.value} onValueChange={field.onChange} disabled={categories.isLoading}>
+                  <SelectTrigger className="w-full" aria-invalid={!!errors.categoryId}>
+                    <SelectValue placeholder={categories.isLoading ? "Loading…" : "Select a category"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {categories.data?.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.cname}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            />
+            <FieldError errors={[errors.categoryId]} />
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="description">Description</FieldLabel>
+            <Textarea id="description" rows={3} placeholder="Ingredients, size, spice level…" {...form.register("description")} />
+          </Field>
+        </FieldGroup>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field data-invalid={!!errors.price}>
+          <FieldLabel htmlFor="price">Price</FieldLabel>
+          <Input id="price" type="number" step="0.01" min="0" inputMode="decimal" aria-invalid={!!errors.price} {...form.register("price")} />
+          <FieldError errors={[errors.price]} />
+        </Field>
+        <Field data-invalid={!!errors.discount}>
+          <FieldLabel htmlFor="discount">Discount (%)</FieldLabel>
+          <Input id="discount" type="number" step="1" min="0" max="100" inputMode="numeric" aria-invalid={!!errors.discount} {...form.register("discount")} />
+          <FieldError errors={[errors.discount]} />
+        </Field>
+        <Field data-invalid={!!errors.quantity}>
+          <FieldLabel htmlFor="quantity">Stock</FieldLabel>
+          <Input id="quantity" type="number" step="1" min="0" inputMode="numeric" aria-invalid={!!errors.quantity} {...form.register("quantity")} />
+          <FieldError errors={[errors.quantity]} />
+        </Field>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Controller
+          control={form.control}
+          name="isAvailable"
+          render={({ field }) => (
+            <FieldLabel htmlFor="isAvailable">
+              <Field orientation="horizontal">
+                <FieldContent>
+                  <span className="font-medium">Available</span>
+                  <FieldDescription>Show on the guest menu</FieldDescription>
+                </FieldContent>
+                <Switch id="isAvailable" checked={!!field.value} onCheckedChange={field.onChange} />
+              </Field>
+            </FieldLabel>
+          )}
+        />
+        <Controller
+          control={form.control}
+          name="isFeatured"
+          render={({ field }) => (
+            <FieldLabel htmlFor="isFeatured">
+              <Field orientation="horizontal">
+                <FieldContent>
+                  <span className="font-medium">Featured</span>
+                  <FieldDescription>Highlight at the top</FieldDescription>
+                </FieldContent>
+                <Switch id="isFeatured" checked={!!field.value} onCheckedChange={field.onChange} />
+              </Field>
+            </FieldLabel>
+          )}
+        />
+      </div>
+
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onDone} disabled={save.isPending}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={save.isPending}>
+          {save.isPending && <Loader2 className="animate-spin" />}
+          {product ? "Save changes" : "Create product"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}

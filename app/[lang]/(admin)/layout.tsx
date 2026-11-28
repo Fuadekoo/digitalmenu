@@ -1,52 +1,49 @@
-import React from "react";
-import { auth } from "@/lib/auth";
-import UserLayout from "@/components/userLayout";
+import type { ReactNode } from "react";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import {
-  Home,
-  User,
-  CreditCard,
-  Package,
-  ShoppingCart,
-  Settings,
-} from "lucide-react";
-// import AdminSocketHandler from "@/components/AdminSocketHandler";
-import { SocketProvider } from "@/components/SocketProvider";
+import { auth } from "@/lib/auth";
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { Separator } from "@/components/ui/separator";
+import { AppSidebar } from "@/components/admin/app-sidebar";
+import { NotificationBell } from "@/components/admin/notification-bell";
+import { AdminRealtime } from "@/components/admin/admin-realtime";
+import { LiveIndicator } from "@/components/live-indicator";
+import { SocketProvider } from "@/components/socket-provider";
 
-const menu = [
-  { label: "Dashboard", url: "dashboard", icon: <Home size={18} /> },
-  { label: "Category", url: "category", icon: <User size={18} /> },
-  {
-    label: "Products",
-    url: "products",
-    icon: <User size={18} />,
-  },
-  { label: "Tables", url: "tables", icon: <CreditCard size={18} /> },
-  { label: "Waiters", url: "waiters", icon: <Package size={18} /> },
-  { label: "Orders", url: "orders", icon: <ShoppingCart size={18} /> },
-  // { label: "Notifications", url: "notification", icon: <Folder size={18} /> },
-  // { label: "Profile", url: "profile", icon: <User size={18} /> },
-  { label: "Settings", url: "settings", icon: <Settings size={18} /> },
-];
-
-export default async function Layout({
+export default async function AdminLayout({
   children,
+  params,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
+  params: Promise<{ lang: string }>;
 }) {
+  const { lang } = await params;
   const session = await auth();
-  // if the login user is not admin then redirect to page is forbideen page or 404 page
-  if (!session || !session.user || session.user.role !== "admin") {
-    redirect("/en/forbidden");
+  if (session?.user?.role !== "admin") {
+    redirect(`/${lang}/signin`);
   }
 
-  const isManager = true;
+  const sidebarOpen = (await cookies()).get("sidebar_state")?.value !== "false";
 
   return (
-    <div className="overflow-hidden h-svh w-svw">
-      <UserLayout menu={menu} isManager={isManager}>
-        <SocketProvider userId={session.user.id}>{children}</SocketProvider>
-      </UserLayout>
-    </div>
+    <SocketProvider>
+      <AdminRealtime />
+      <SidebarProvider defaultOpen={sidebarOpen}>
+        <AppSidebar lang={lang} userName={session.user.name || "Admin"} />
+        <SidebarInset>
+          <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
+            <SidebarTrigger className="-ml-1" />
+            <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
+            <div className="ml-auto flex items-center gap-2">
+              <LiveIndicator />
+              <NotificationBell />
+            </div>
+          </header>
+          <main className="flex-1 p-4 md:p-6 lg:p-8">
+            <div className="mx-auto w-full max-w-7xl">{children}</div>
+          </main>
+        </SidebarInset>
+      </SidebarProvider>
+    </SocketProvider>
   );
 }
