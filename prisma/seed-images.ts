@@ -174,6 +174,8 @@ export async function seedImage(
       const url = await lookupPhotoUrl(source);
       if (url) {
         await save(await fetchBuffer(url), photoFile);
+        // The fallback card (if any) is no longer needed.
+        await fs.rm(path.join(UPLOAD_DIR, genFile), { force: true });
         return { file: photoFile, from: "photo" };
       }
     } catch {
