@@ -26,6 +26,7 @@ const schema = z
       "must be a URL like https://your-domain.com (protocol, no path)"
     ),
     SERVER_HOST: optionalString,
+    DEMO_MODE: optionalString.refine((v) => v === undefined || ["true", "false"].includes(v.toLowerCase()), "must be true or false"),
     PORT: optionalString.refine(
       (v) => v === undefined || (/^\d+$/.test(v) && Number(v) > 0 && Number(v) < 65536),
       "must be a valid port number"
@@ -75,6 +76,9 @@ export function validateEnv(): Env {
   if (!env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) warnings.push("VAPID keys are not set — push notifications are disabled");
   if (process.env.NODE_ENV === "production" && env.DOMAIN_NAME?.startsWith("http://")) {
     warnings.push("DOMAIN_NAME uses http:// in production — use https://");
+  }
+  if (process.env.NODE_ENV === "production" && env.DEMO_MODE?.toLowerCase() === "true") {
+    warnings.push("DEMO_MODE=true in production: anyone can sign in as the demo accounts from the sign-in page");
   }
   for (const w of warnings) console.warn(`⚠️  ${w}`);
 

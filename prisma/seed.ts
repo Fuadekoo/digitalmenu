@@ -1,27 +1,77 @@
 /**
- * Development seed data. Safe to run any number of times:
- *   npm run db:seed
- * Existing records are matched by their unique fields and updated instead of
- * duplicated. Demo orders/feedback/promotions are only added to empty tables.
+ * Demo seed — safe to run any number of times:   npm run db:seed
+ *
+ * Creates (or tops up) a complete demo hotel:
+ *   roles & permissions · hotel profile with logo · staff for every role
+ *   (one-click demo sign-in) · 12 tables with waiters · ~55 menu items with
+ *   photos · promotions · payment accounts · reviews · a week of orders with
+ *   cash/bank payments and receipts, so the dashboard has real numbers.
+ *
+ * It never overwrites your own edits: existing records are matched by their
+ * unique fields; only empty fields and old placeholder items get filled in.
  */
 import "dotenv/config";
-import { hashPassword } from "../lib/password";
+import fs from "fs";
+import path from "path";
 import prisma from "../lib/db";
+import { hashPassword } from "../lib/password";
 import { SYSTEM_ROLES } from "../lib/permissions";
 import { syncRbac } from "../lib/services/rbac-sync";
+import { DEMO_ACCOUNTS, DEMO_PASSWORD } from "../lib/demo";
+import { discountedPrice } from "../lib/utils";
+import { AREAS, FEEDBACK, MENU, PROMOTIONS, SAMPLE_ACCOUNTS, TABLES, WAITERS } from "./seed-data";
+import { isGeneratedFile, seedImage, seedLogo, seedReceipt, type ImageSource } from "./seed-images";
 
-const ADMIN = {
-  username: "System Admin",
-  phone: process.env.SEED_ADMIN_PHONE || "0910737199",
-  password: process.env.SEED_ADMIN_PASSWORD || "admin@1234",
+const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD || "admin@1234";
+const DEMO_ORDER_MARK = "seed-demo";
+const UPLOAD_DIR = path.resolve(process.cwd(), "filedata");
+const PUBLIC_DIR = path.resolve(process.cwd(), "public");
+
+/** True when a stored photo name points at a file that doesn't exist (old placeholder data). */
+function photoMissing(photo: string | null | undefined) {
+  if (!photo) return true;
+  if (photo.startsWith("/")) return !fs.existsSync(path.join(PUBLIC_DIR, photo));
+  return !fs.existsSync(path.join(UPLOAD_DIR, photo));
+}
+
+/** Image needs (re)creating: missing, or a fallback card where a photo should be. */
+function needsImage(photo: string | null | undefined, source: ImageSource) {
+  return photoMissing(photo) || (isGeneratedFile(photo) && !("generate" in source));
+}
+
+/** Deterministic pseudo-random numbers, so the demo history is the same every time. */
+function rng(seed: number) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Run async tasks with limited concurrency (image downloads). */
+async function pool<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>) {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(size, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i]);
+      }
+    })
+  );
+  return results;
+}
+
+const stats = { photo: 0, generated: 0, cache: 0 };
+const track = (r: { file: string; from: keyof typeof stats }) => {
+  stats[r.from]++;
+  return r.file;
 };
 
-/** Demo waiters (users with the "waiter" role). They sign in with this password. */
-const WAITER_PASSWORD = process.env.SEED_WAITER_PASSWORD || "waiter@1234";
-const WAITERS = [
-  { username: "Ali", phone: "0911000001" },
-  { username: "Sara", phone: "0911000002" },
-];
+// ---------------------------------------------------------------------------
 
 async function seedRbac() {
   await syncRbac();
@@ -30,158 +80,316 @@ async function seedRbac() {
 
 async function seedOrganization() {
   const existing = await prisma.organization.findFirst();
-  if (existing) return console.log("• organization exists, kept");
-  await prisma.organization.create({
-    data: {
-      id: "org_default",
-      name: "Digital Menu Hotel",
-      tagline: "Fresh food, served fast",
-      phone: "+251 900 000 000",
-      address: "Bole Road",
-      city: "Addis Ababa",
-      country: "Ethiopia",
-      openingHours: "Mon–Sun 7:00–23:00",
-      clientPassCode: "2090",
-    },
-  });
-  console.log("✔ organization (QR passcode 2090)");
-}
+  const placeholderNames = ["My Hotel", "Digital Menu Hotel"];
+  const name = !existing || placeholderNames.includes(existing.name) ? "Addis Garden Hotel" : existing.name;
 
-async function seedAdmin() {
-  const existing = await prisma.user.findUnique({ where: { phone: ADMIN.phone } });
-  // Always store a bcrypt hash, never the plain password.
-  const password = await hashPassword(ADMIN.password);
-  await prisma.user.upsert({
-    where: { phone: ADMIN.phone },
-    // Re-running the seed resets the dev admin password so you can always sign in.
-    update: { password, roleId: "role_admin", isActive: true },
-    create: { username: ADMIN.username, phone: ADMIN.phone, password, roleId: "role_admin" },
-  });
-  console.log(`✔ admin ${existing ? "updated" : "created"} (phone ${ADMIN.phone})`);
-}
+  const defaults = {
+    tagline: "Fresh food, warm coffee, Addis hospitality",
+    description:
+      "A family-run hotel restaurant serving Ethiopian classics, international favourites and the best buna in town. Order from your table and relax.",
+    phone: "+251 11 000 0000",
+    email: "hello@addisgarden.example",
+    address: "Bole Road, near Edna Mall",
+    city: "Addis Ababa",
+    country: "Ethiopia",
+    openingHours: "Mon–Sun 6:30–23:00",
+    telegram: "@addisgardenhotel",
+    instagram: "@addisgardenhotel",
+  };
 
-async function seedWaiters() {
-  const password = await hashPassword(WAITER_PASSWORD);
-  const result = [];
-  for (const w of WAITERS) {
-    const existing = await prisma.user.findUnique({ where: { phone: w.phone } });
-    result.push(
-      existing
-        ? // Waiters migrated from the old table have no password yet: give them the demo one.
-          existing.password
-          ? existing
-          : await prisma.user.update({ where: { id: existing.id }, data: { password } })
-        : await prisma.user.create({ data: { ...w, password, roleId: "role_waiter" } })
+  if (!existing) {
+    await prisma.organization.create({ data: { id: "org_default", name, clientPassCode: "2090", ...defaults } });
+  } else {
+    // Only fill in what's empty — never overwrite the hotel's own details.
+    const fill = Object.fromEntries(
+      Object.entries(defaults).filter(([k]) => !(existing as unknown as Record<string, unknown>)[k])
     );
+    await prisma.organization.update({ where: { id: existing.id }, data: { name, ...fill } });
   }
-  console.log(`✔ ${result.length} waiters (password for new ones: ${WAITER_PASSWORD})`);
-  return result;
+
+  const org = await prisma.organization.findFirstOrThrow();
+  const patch: Record<string, string> = {};
+  if (photoMissing(org.logo)) patch.logo = await seedLogo(org.name);
+  if (needsImage(org.coverPhoto, { meal: "Lamb Tagine" })) patch.coverPhoto = track(await seedImage("Hotel cover", { meal: "Lamb Tagine" }, { kind: "banner", prefix: "cover" }));
+  if (Object.keys(patch).length) await prisma.organization.update({ where: { id: org.id }, data: patch });
+  console.log(`✔ hotel profile "${org.name}" (QR passcode ${org.clientPassCode})`);
+  return org;
 }
 
-async function seedTables(waiterIds: string[]) {
-  const tables = [
-    { name: "Table 1", tNumber: 1, waiterId: waiterIds[0] },
-    { name: "Table 2", tNumber: 2, waiterId: waiterIds[1] },
-    { name: "Table 3", tNumber: 3, waiterId: waiterIds[0] },
+async function seedStaff() {
+  const adminPassword = await hashPassword(ADMIN_PASSWORD);
+  const demoPassword = await hashPassword(DEMO_PASSWORD);
+  const admin = DEMO_ACCOUNTS.find((a) => a.key === "admin")!;
+
+  // Admin: re-running the seed resets its password so you can always sign in.
+  await prisma.user.upsert({
+    where: { phone: admin.phone },
+    update: { password: adminPassword, roleId: "role_admin", isActive: true },
+    create: { username: admin.username, phone: admin.phone, password: adminPassword, roleId: "role_admin" },
+  });
+
+  const others = [
+    ...DEMO_ACCOUNTS.filter((a) => a.key !== "admin" && a.key !== "waiter").map((a) => ({ username: a.username, phone: a.phone, role: a.roleName })),
+    ...WAITERS.map((w) => ({ ...w, role: "waiter" })),
   ];
-  for (const t of tables) {
-    // Existing tables keep their current name/waiter.
-    await prisma.table.upsert({ where: { tNumber: t.tNumber }, update: {}, create: t });
+  for (const s of others) {
+    const existing = await prisma.user.findUnique({ where: { phone: s.phone } });
+    if (!existing) {
+      await prisma.user.create({ data: { username: s.username, phone: s.phone, password: demoPassword, roleId: `role_${s.role}` } });
+    } else if (!existing.password) {
+      // Accounts migrated from the old waiters table have no password yet.
+      await prisma.user.update({ where: { id: existing.id }, data: { password: demoPassword } });
+    }
   }
-  console.log(`✔ ${tables.length} tables`);
+  console.log(`✔ staff: admin, manager, cashier and ${WAITERS.length} waiters`);
+}
+
+async function seedTables() {
+  const waiters = await prisma.user.findMany({
+    where: { phone: { in: WAITERS.map((w) => w.phone) } },
+    select: { id: true, phone: true },
+  });
+  const ordered = WAITERS.map((w) => waiters.find((u) => u.phone === w.phone)?.id).filter(Boolean) as string[];
+
+  for (const [i, t] of TABLES.entries()) {
+    const waiterId = ordered[i % ordered.length] ?? null;
+    const existing = await prisma.table.findUnique({ where: { tNumber: t.tNumber } });
+    if (!existing) {
+      await prisma.table.create({ data: { name: `Table ${t.tNumber}`, tNumber: t.tNumber, roomNumber: AREAS[t.area], waiterId } });
+    } else {
+      await prisma.table.update({
+        where: { id: existing.id },
+        data: { ...(!existing.roomNumber && { roomNumber: AREAS[t.area] }), ...(!existing.waiterId && { waiterId }) },
+      });
+    }
+  }
+  console.log(`✔ ${TABLES.length} tables across ${AREAS.join(", ")}`);
 }
 
 async function seedMenu() {
-  const menu: Record<string, { name: string; description: string; photo: string; price: number; quantity: number; discount?: number; isFeatured?: boolean }[]> = {
-    Pizza: [
-      { name: "Margherita Pizza", description: "Classic cheese pizza", photo: "/pizza1.jpg", price: 10.99, quantity: 100, isFeatured: true },
-      { name: "Pepperoni Pizza", description: "Pepperoni and cheese", photo: "/pizza2.jpg", price: 12.99, quantity: 100, discount: 10 },
-    ],
-    Drinks: [
-      { name: "Coke", description: "Chilled soft drink", photo: "/coke.jpg", price: 2.5, quantity: 200 },
-      { name: "Water", description: "Bottled water", photo: "/water.jpg", price: 1.5, quantity: 200 },
-    ],
-  };
-
   let created = 0;
-  for (const [cname, products] of Object.entries(menu)) {
-    const category = await prisma.productCategory.upsert({ where: { cname }, update: {}, create: { cname } });
-    for (const p of products) {
-      const exists = await prisma.product.findFirst({ where: { name: p.name }, select: { id: true } });
-      if (exists) continue;
-      await prisma.product.create({ data: { ...p, categoryId: category.id } });
-      created++;
+  let refreshed = 0;
+  for (const cat of MENU) {
+    const existingCat = await prisma.productCategory.findUnique({ where: { cname: cat.name } });
+    const catPhoto = needsImage(existingCat?.photo, cat.image)
+      ? track(await seedImage(cat.name, cat.image, { subtitle: "Category", prefix: "category" }))
+      : existingCat!.photo!;
+    const category = existingCat
+      ? await prisma.productCategory.update({ where: { id: existingCat.id }, data: { photo: catPhoto } })
+      : await prisma.productCategory.create({ data: { cname: cat.name, photo: catPhoto } });
+
+    const photos = await pool(cat.products, 3, async (p) => {
+      const existing = await prisma.product.findFirst({ where: { name: p.name } });
+      if (existing && !needsImage(existing.photo, p.image)) return null;
+      return track(await seedImage(p.name, p.image, { subtitle: cat.name }));
+    });
+
+    for (const [i, p] of cat.products.entries()) {
+      const data = {
+        name: p.name,
+        description: p.description,
+        price: p.price,
+        discount: p.discount ?? 0,
+        isFeatured: p.featured ?? false,
+        isAvailable: true,
+        quantity: 100,
+        categoryId: category.id,
+      };
+      const existing = await prisma.product.findFirst({ where: { name: p.name } });
+      if (!existing) {
+        await prisma.product.create({ data: { ...data, photo: photos[i]! } });
+        created++;
+      } else if (photos[i] && photoMissing(existing.photo)) {
+        // An old placeholder item without an image: bring it up to date.
+        await prisma.product.update({ where: { id: existing.id }, data: { ...data, photo: photos[i]! } });
+        refreshed++;
+      } else if (photos[i] && photos[i] !== existing.photo) {
+        // A real photo is now available instead of the fallback card: swap only the image.
+        await prisma.product.update({ where: { id: existing.id }, data: { photo: photos[i]! } });
+        refreshed++;
+      }
     }
   }
-  console.log(`✔ menu (${created} new products)`);
+  const total = MENU.reduce((n, c) => n + c.products.length, 0);
+  console.log(`✔ menu: ${MENU.length} categories, ${total} items (${created} new, ${refreshed} refreshed)`);
 }
 
 async function seedPromotions() {
-  if ((await prisma.promotion.count()) > 0) return console.log("• promotions exist, skipped");
-  await prisma.promotion.createMany({
-    data: [
-      { title: "Summer Special", description: "Get 20% off on all pizzas!", photo: "/promo-summer.jpg" },
-      { title: "Drink Deal", description: "Buy 2 drinks, get 1 free.", photo: "/promo-drinks.jpg" },
-      { title: "Welcome Offer", description: "Free dessert for new guests.", photo: "/promo-welcome.jpg" },
-    ],
+  for (const p of PROMOTIONS) {
+    const existing = await prisma.promotion.findFirst({ where: { title: p.title } });
+    if (existing && !needsImage(existing.photo, p.image)) continue;
+    const photo = track(await seedImage(p.title, p.image, { kind: "banner", subtitle: "Promotion", prefix: "promo" }));
+    if (existing && photo === existing.photo) continue;
+    if (existing) await prisma.promotion.update({ where: { id: existing.id }, data: { photo, ...(photoMissing(existing.photo) && { description: p.description }) } });
+    else await prisma.promotion.create({ data: { title: p.title, description: p.description, photo } });
+  }
+  console.log(`✔ ${PROMOTIONS.length} promotions`);
+}
+
+async function seedBankAccounts(orgName: string) {
+  if ((await prisma.bankAccount.count()) > 0) return console.log("• payment accounts exist, kept");
+  await prisma.bankAccount.createMany({
+    data: SAMPLE_ACCOUNTS.map((a, i) => ({ ...a, accountName: orgName, sortOrder: i, isActive: true })),
   });
-  console.log("✔ promotions");
+  console.log(`✔ ${SAMPLE_ACCOUNTS.length} sample payment accounts (replace them on Hotel profile)`);
 }
 
 async function seedFeedback() {
-  if ((await prisma.feedBack.count()) > 0) return console.log("• feedback exists, skipped");
-  await prisma.feedBack.createMany({
-    data: [
-      { clientName: "Guest 1", phone: "0911222333", message: "Great service!", rate: 5 },
-      { clientName: "Guest 2", phone: "0911444555", message: "Pizza was delicious.", rate: 4 },
-    ],
-  });
-  console.log("✔ feedback");
+  let n = 0;
+  for (const f of FEEDBACK) {
+    if (await prisma.feedBack.findFirst({ where: { message: f.message } })) continue;
+    await prisma.feedBack.create({ data: f });
+    n++;
+  }
+  console.log(`✔ reviews (${n} new)`);
 }
 
-async function seedDemoOrders() {
-  if ((await prisma.order.count()) > 0) return console.log("• orders exist, skipped demo orders");
-
-  const [table1, table2] = await Promise.all([
-    prisma.table.findUnique({ where: { tNumber: 1 } }),
-    prisma.table.findUnique({ where: { tNumber: 2 } }),
-  ]);
-  const byName = async (name: string) => prisma.product.findFirst({ where: { name } });
-  const [pizza, pepperoni, coke, water] = await Promise.all(
-    ["Margherita Pizza", "Pepperoni Pizza", "Coke", "Water"].map(byName)
-  );
-
-  const demo = [
-    { table: table1, lines: [[pizza, 2], [coke, 1]] as const },
-    { table: table2, lines: [[pepperoni, 1], [water, 3]] as const },
-  ];
-  for (const { table, lines } of demo) {
-    if (!table || lines.some(([p]) => !p)) continue;
-    const items = lines.map(([p, quantity]) => ({ productId: p!.id, quantity, price: p!.price }));
-    await prisma.order.create({
-      data: {
-        tableId: table.id,
-        totalPrice: Math.round(items.reduce((s, i) => s + i.price * i.quantity, 0) * 100) / 100,
-        status: "pending",
-        createdBy: "seed",
-        orderItems: { create: items },
-      },
-    });
+/** A week of realistic orders, payments and receipts for the dashboard. */
+async function seedOrderHistory() {
+  if ((await prisma.order.count({ where: { createdBy: DEMO_ORDER_MARK } })) > 0) {
+    return console.log("• demo order history exists, kept");
   }
-  console.log("✔ demo orders");
+  const rand = rng(2090);
+  const pick = <T,>(arr: T[]) => arr[Math.floor(rand() * arr.length)];
+
+  const [tables, products, accounts, staff] = await Promise.all([
+    prisma.table.findMany({ select: { id: true, name: true, waiterId: true } }),
+    prisma.product.findMany({ where: { isAvailable: true }, select: { id: true, price: true, discount: true, name: true } }),
+    prisma.bankAccount.findMany({ where: { isActive: true }, select: { id: true, bankName: true } }),
+    prisma.user.findMany({ where: { isActive: true }, select: { id: true, role: { select: { name: true } } } }),
+  ]);
+  if (!tables.length || !products.length) return console.log("• no tables/products, skipped order history");
+  const cashier = staff.find((s) => s.role.name === "cashier")?.id ?? staff[0].id;
+  const overseers = staff.filter((s) => ["admin", "manager", "cashier"].includes(s.role.name)).map((s) => s.id);
+  const guestNames = ["Abebe", "Tigist", "Samuel", "Rahel", "Henok", "Bethlehem", "Kidus", "Mahlet", "Natnael", "Eden"];
+
+  let orders = 0;
+  let pendingReceipts = 0;
+  const now = new Date();
+
+  for (let daysAgo = 6; daysAgo >= 0; daysAgo--) {
+    const count = daysAgo === 0 ? 9 : 5 + Math.floor(rand() * 5);
+    for (let k = 0; k < count; k++) {
+      const day = new Date(now);
+      day.setDate(day.getDate() - daysAgo);
+      const latestHour = daysAgo === 0 ? Math.max(8, now.getHours()) : 22;
+      day.setHours(8 + Math.floor(rand() * (latestHour - 7)), Math.floor(rand() * 60), 0, 0);
+      if (day > now) day.setTime(now.getTime() - (k + 1) * 7 * 60_000);
+
+      const table = pick(tables);
+      const lines = new Map<string, { productId: string; quantity: number; price: number }>();
+      const itemCount = 1 + Math.floor(rand() * 4);
+      for (let i = 0; i < itemCount; i++) {
+        const p = pick(products);
+        const line = lines.get(p.id) ?? { productId: p.id, quantity: 0, price: discountedPrice(p.price, p.discount) };
+        line.quantity += 1 + (rand() < 0.25 ? 1 : 0);
+        lines.set(p.id, line);
+      }
+      const items = [...lines.values()];
+      const total = Math.round(items.reduce((s, l) => s + l.price * l.quantity, 0) * 100) / 100;
+
+      const byStaff = rand() < 0.3;
+      const isLatest = daysAgo === 0 && k >= count - 3;
+      const status = isLatest && !byStaff ? "pending" : daysAgo > 0 && rand() < 0.08 ? "rejected" : "confirmed";
+
+      // Payments: older orders are settled; today some are still open.
+      type P = { method: string; amount: number; status: string; bankAccountId?: string | null; receiptPhoto?: string | null; reference?: string | null; recordedById?: string | null; verifiedById?: string | null; verifiedAt?: Date | null; createdAt: Date };
+      const payments: P[] = [];
+      let paymentStatus = "unpaid";
+      const paidAt = new Date(day.getTime() + (25 + Math.floor(rand() * 50)) * 60_000);
+      // Today: the first two guest orders have a bank receipt waiting for verification.
+      const guestReceipt = status === "confirmed" && daysAgo === 0 && !byStaff && pendingReceipts < 2;
+      const settle = status === "confirmed" && !guestReceipt && (daysAgo > 0 || rand() < 0.5);
+
+      if (settle || guestReceipt) {
+        const bank = accounts.length > 0 && (guestReceipt || rand() < 0.45);
+        const account = bank ? pick(accounts) : null;
+        const reference = bank ? `FT${day.getTime().toString().slice(-8)}${k}` : null;
+        const receiptPhoto = bank
+          ? await seedReceipt({
+              bank: account!.bankName,
+              amount: `${total.toFixed(2)} Br`,
+              reference: reference!,
+              date: paidAt.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }),
+            })
+          : null;
+        const recorder = byStaff ? table.waiterId ?? cashier : rand() < 0.5 ? cashier : table.waiterId ?? cashier;
+        payments.push({
+          method: bank ? "bank_transfer" : "cash",
+          amount: total,
+          status: guestReceipt ? "pending" : "verified",
+          bankAccountId: account?.id ?? null,
+          receiptPhoto,
+          reference,
+          recordedById: guestReceipt ? null : recorder,
+          verifiedById: guestReceipt ? null : recorder,
+          verifiedAt: guestReceipt ? null : paidAt,
+          createdAt: paidAt,
+        });
+        paymentStatus = guestReceipt ? "pending" : "paid";
+        if (guestReceipt) pendingReceipts++;
+      }
+
+      const order = await prisma.order.create({
+        data: {
+          tableId: table.id,
+          totalPrice: total,
+          status,
+          paymentStatus,
+          source: byStaff ? "staff" : "qr",
+          takenById: byStaff ? table.waiterId : null,
+          clientName: byStaff ? pick(guestNames) : null,
+          phone: null,
+          guestId: byStaff ? null : `guest_demo_${daysAgo}_${k}`,
+          createdBy: DEMO_ORDER_MARK,
+          createdAt: day,
+          orderItems: { create: items.map((l) => ({ ...l, createdAt: day })) },
+          payments: { create: payments },
+        },
+        include: { table: { select: { name: true } } },
+      });
+      orders++;
+
+      // Today's open items show up in the staff notification bell.
+      if (daysAgo === 0 && (status === "pending" || paymentStatus === "pending")) {
+        const recipients = [...new Set([...overseers, ...(table.waiterId ? [table.waiterId] : [])])];
+        const receipt = paymentStatus === "pending";
+        await prisma.notification.createMany({
+          data: recipients.map((toUserId) => ({
+            title: receipt ? "Bank receipt uploaded" : "New order",
+            message: receipt
+              ? `Receipt for order #${order.orderCode.slice(-6).toUpperCase()} (${total.toFixed(2)} Br) needs verification`
+              : `Order #${order.orderCode.slice(-6).toUpperCase()} from ${order.table?.name ?? "a table"}`,
+            type: receipt ? "payment_submitted" : "new_order",
+            fromTableId: table.id,
+            toUserId,
+            createdAt: day,
+          })),
+        });
+      }
+    }
+  }
+  console.log(`✔ ${orders} demo orders over the last 7 days (${pendingReceipts} receipt${pendingReceipts === 1 ? "" : "s"} waiting for verification)`);
 }
 
 async function main() {
+  console.log("Seeding demo data…\n");
   await seedRbac();
-  await seedOrganization();
-  await seedAdmin();
-  const waiters = await seedWaiters();
-  await seedTables(waiters.map((w) => w.id));
+  const org = await seedOrganization();
+  await seedStaff();
+  await seedTables();
   await seedMenu();
   await seedPromotions();
+  await seedBankAccounts(org.name);
   await seedFeedback();
-  await seedDemoOrders();
-  console.log("\nSeed complete. Sign in with:", ADMIN.phone, "/", ADMIN.password);
+  await seedOrderHistory();
+
+  console.log(`\nImages: ${stats.photo} photos downloaded, ${stats.generated} generated, ${stats.cache} reused`);
+  console.log("\nSign in (or use the demo buttons on the sign-in page):");
+  for (const a of DEMO_ACCOUNTS) {
+    console.log(`  ${a.key.padEnd(8)} ${a.phone}  /  ${a.key === "admin" ? ADMIN_PASSWORD : a.key === "waiter" ? "(existing password, or " + DEMO_PASSWORD + ")" : DEMO_PASSWORD}`);
+  }
+  console.log(`\nGuest menu: /en/${org.clientPassCode}/<tableId>/home  (scan any table QR code)`);
 }
 
 main()
