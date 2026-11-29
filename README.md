@@ -13,6 +13,21 @@ npm run db:seed               # roles, hotel profile, admin and demo data
 npm run dev                   # http://localhost:5000
 ```
 
+### Demo data & demo sign-in
+
+`npm run db:seed` builds a complete demo hotel, **Addis Garden Hotel**: roles and permissions, staff for every role, 12 tables across 4 areas with waiters, 11 categories with ~60 dishes and drinks (with photos), 4 promotions, 3 sample payment accounts, reviews and a week of orders with cash and bank payments (including receipts waiting for verification), so the dashboard shows real numbers.
+
+- It is safe to run again: nothing is duplicated and your own edits are kept (only empty fields and old placeholder items are filled in).
+- Photos are downloaded from TheMealDB / TheCocktailDB (free recipe databases) and saved to `filedata/`. Items without a photo (Ethiopian dishes, coffee…) and anything that fails to download get a generated illustration; failed downloads are retried on the next run. Replace the demo photos with your own before going live.
+- In development the sign-in page shows **Try a demo account** buttons (Administrator, Manager, Cashier, Waiter) that sign you in with one click. Control it with `DEMO_MODE` (`true`/`false`); it is off in production unless `DEMO_MODE=true`.
+
+| Account | Phone | Password |
+| --- | --- | --- |
+| Administrator | 0910737199 | `admin@1234` (reset on every seed) |
+| Manager | 0900000002 | `demo@1234` |
+| Cashier | 0900000003 | `demo@1234` |
+| Waiters (Ali, Sara, Dawit, Hana) | 0911000001–04 | `demo@1234` (Ali and Sara keep an existing password) |
+
 ### Scripts
 
 | Script | What it does |
