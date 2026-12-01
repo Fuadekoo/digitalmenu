@@ -69,7 +69,13 @@ export default function HomePage() {
         </section>
       </main>
       <footer className="border-t py-6 text-center text-sm text-muted-foreground">
-        © {new Date().getFullYear()} Digital Menu
+        <p>© {new Date().getFullYear()} Digital Menu</p>
+        <p className="mt-1">
+          Developed by <span className="font-medium text-foreground">Ebisa Tebelu</span> ·{" "}
+          <a href="tel:0983061805" className="underline-offset-4 hover:underline">
+            0983061805
+          </a>
+        </p>
       </footer>
       <InstallPrompt />
     </div>

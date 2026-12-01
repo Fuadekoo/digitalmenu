@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { BellRing, QrCode, Smartphone, Zap } from "lucide-react";
+import { BellRing, Phone, QrCode, Smartphone, Zap } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 
 const FEATURES = [
@@ -73,6 +73,18 @@ export function AboutContent() {
               </figure>
             ))}
           </div>
+        </section>
+
+        <section className="border-t pt-8 text-center">
+          <p className="text-sm text-muted-foreground">Developed by</p>
+          <p className="mt-1 text-lg font-semibold">Ebisa Tebelu</p>
+          <a
+            href="tel:0983061805"
+            className="mt-2 inline-flex items-center gap-2 text-sm text-primary underline-offset-4 hover:underline"
+          >
+            <Phone className="size-4" />
+            0983061805
+          </a>
         </section>
       </div>
     </div>
